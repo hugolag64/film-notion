@@ -2192,10 +2192,12 @@ async def _get_jellyfin_playback_target(
     if not public_url:
         # JELLYFIN_URL may be a Docker-only hostname. Build the browser URL from
         # Backstage's public host and Jellyfin's published port instead.
+        # Port 8096 is Jellyfin's plain-HTTP port: never reuse Backstage's
+        # scheme, which is https behind Tailscale Serve or a reverse proxy.
         origin = urlsplit(str(request.base_url))
         hostname = origin.hostname or "localhost"
         netloc = f"[{hostname}]:8096" if ":" in hostname else f"{hostname}:8096"
-        public_url = urlunsplit((origin.scheme, netloc, "", "", ""))
+        public_url = urlunsplit(("http", netloc, "", "", ""))
     return {
         "url": service.jellyfin.playback_url(playback["item_id"], base_url=public_url),
         "item_id": playback["item_id"],
