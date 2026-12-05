@@ -1,6 +1,7 @@
 """FastAPI REST API for Backstage UI integration."""
 from datetime import datetime, timedelta, timezone
 import asyncio
+import ipaddress
 import logging
 import random
 import re
@@ -2171,6 +2172,14 @@ async def get_playback_options(
     return options
 
 
+def _is_ip_literal(hostname: Optional[str]) -> bool:
+    try:
+        ipaddress.ip_address(hostname or "")
+    except ValueError:
+        return False
+    return True
+
+
 async def _get_jellyfin_playback_target(
     media_id: str,
     request: Request,
@@ -2189,6 +2198,10 @@ async def _get_jellyfin_playback_target(
         raise HTTPException(status_code=404, detail="Lecture indisponible")
 
     public_url = Config.JELLYFIN_PUBLIC_URL
+    if public_url and _is_ip_literal(urlsplit(str(request.base_url)).hostname):
+        # Opened by LAN IP: the viewer may be off the tailnet, where a
+        # *.ts.net JELLYFIN_PUBLIC_URL does not resolve. Stay on that IP.
+        public_url = None
     if not public_url:
         # JELLYFIN_URL may be a Docker-only hostname. Build the browser URL from
         # Backstage's public host and Jellyfin's published port instead.

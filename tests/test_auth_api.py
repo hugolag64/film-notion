@@ -395,6 +395,35 @@ def test_jellyfin_target_returns_url_and_item_id_for_selected_episode(tmp_path, 
     }
 
 
+def test_jellyfin_target_follows_lan_ip_instead_of_tailnet_public_url(tmp_path, monkeypatch):
+    # Roommates off the tailnet open Backstage by its LAN IP: the tailnet-only
+    # JELLYFIN_PUBLIC_URL does not resolve for them, so Safari shows a blank tab.
+    client = _client(tmp_path, monkeypatch)
+    client.base_url = "http://192.168.1.167:8090"
+    _setup(client)
+    media = asyncio.run(MediaStore(Config.DB_PATH).create({
+        "id": "film", "title": "Film", "type": "Film", "tmdb_id": 789,
+    }))
+    monkeypatch.setattr(Config, "JELLYFIN_PUBLIC_URL", "https://homeserver.example.ts.net:8920")
+
+    class FakeJellyfin:
+        def playback_url(self, item_id, *, base_url=None):
+            return f"{base_url}/web/index.html#/details?id={item_id}"
+
+    class FakePlaybackService:
+        store = MediaStore(Config.DB_PATH)
+        jellyfin = FakeJellyfin()
+
+        async def playback_manifest(self, media_id, season_number=None, episode_number=None):
+            return {"item_id": "movie"}
+
+    client.app.dependency_overrides[api_module.get_media_server_service] = lambda: FakePlaybackService()
+    response = client.get(f"/api/medias/{media.id}/playback/jellyfin-target")
+
+    assert response.status_code == 200
+    assert response.json()["url"] == "http://192.168.1.167:8096/web/index.html#/details?id=movie"
+
+
 def test_jellyfin_target_uses_http_on_8096_when_backstage_is_served_over_https(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     client.base_url = "https://homeserver.example.ts.net"
