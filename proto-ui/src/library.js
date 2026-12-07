@@ -127,11 +127,16 @@ export function filterOptions(movies, field) {
     return [...new Set(values.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'fr'));
 }
 
-/** A library title must be tracked by the media server. Completed films live
- * in the user's journal; completed series remain in the series library. */
+/** A library title must be tracked by the media server. A completed film stays
+ * in the library while its download is on the server, including the short
+ * period before Jellyfin confirms it; once removed, only its journal entry stays. */
 export function isLibraryMedia(media, states) {
-    if (!media?.id || !states?.[media.id]) return false;
-    return !(media.type === 'Film' && ['Terminé', 'Terminée'].includes(media.status));
+    const availability = media?.id ? states?.[media.id] : null;
+    if (!availability) return false;
+    if (media.type === 'Film' && ['Terminé', 'Terminée'].includes(media.status)) {
+        return Boolean(availability.ready) || availability.state === 'imported';
+    }
+    return true;
 }
 
 // Shareable address of a fiche: /film/<id> or /serie/<id>.

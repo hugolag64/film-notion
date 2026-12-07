@@ -63,7 +63,7 @@ L'utilisateur a choisi A.
 
 **Lien avec l'état « vu » existant** (`user_media_state` : statut « Terminé », note) — le journal est la source de vérité :
 - Noter ou marquer vu un film de la bibliothèque, par le bouton « Vu » **ou** par l'ancien chemin (`PATCH /medias/{id}/personal` avec note ou statut vu), crée une entrée de journal datée du jour **et** met à jour `user_media_state` (statut « Terminé », note de l'entrée la plus récente).
-- Un film vu par l'utilisateur courant est retiré de sa liste Films et reste dans son Journal, même s'il est encore présent ou demandé sur le serveur. Cette règle s'applique aussi lorsqu'un film du journal arrive plus tard sur le serveur.
+- Un film vu reste dans la bibliothèque tant que son téléchargement est présent sur le serveur, y compris avant sa confirmation par Jellyfin. S'il est supprimé du serveur, il quitte la bibliothèque mais reste dans le Journal. Cette règle s'applique aussi lorsqu'un film du journal arrive plus tard sur le serveur : il réintègre alors la bibliothèque dès qu'il est téléchargé.
 - Modifier une entrée recopie sa note dans `user_media_state` si c'est l'entrée la plus récente. Supprimer la dernière entrée d'un film ne touche pas `user_media_state` (pas d'effacement implicite de l'historique ancien).
 - Film de la bibliothèque sans `tmdb_id` : le bouton « Vu » tente de le relier à TMDB (même logique que `/medias/{id}/tmdb-rating`) ; en cas d'échec, seul `user_media_state` est mis à jour, comme aujourd'hui.
 

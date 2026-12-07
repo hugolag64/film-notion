@@ -1629,7 +1629,7 @@ export default function BackstagePrototype() {
             {showAccountPanel &&<AccountPanel isDarkMode={isDarkMode} onClose={() => setShowAccountPanel(false)} />}
             <ChatDock isDarkMode={isDarkMode} onOpenFilm={openTMDBPreview} />
             {seenDialogMovie && <SeenDialog movie={seenDialogMovie} isDarkMode={isDarkMode} onSave={saveLibrarySeen} onClose={() => setSeenDialogMovie(null)} />}
-            {showAdminCenter && user?.role === 'admin' && <AdminCenter isDarkMode={isDarkMode} onClose={() => setShowAdminCenter(false)} onMediaChanged={loadRealMedias} />}
+            {showAdminCenter && user?.role === 'admin' && <AdminCenter isDarkMode={isDarkMode} onClose={() => setShowAdminCenter(false)} onMediaChanged={refreshLibraryState} />}
             {showRecommendationFlow && <RecommendationFlow isDarkMode={isDarkMode} onClose={() => setShowRecommendationFlow(false)} onPlay={openJellyfinPlayer} />}
             {tmdbPreview.open && <TMDBMoviePreview
                 movie={tmdbPreview.movie}
