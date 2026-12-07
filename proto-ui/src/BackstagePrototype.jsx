@@ -14,7 +14,7 @@ import SeenDialog from './components/SeenDialog';
 import useLayer from './useLayer';
 import { useAuth } from './auth-context';
 import { fetchPlaybackHealth, fetchMedias, updateMedia, deleteMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, fetchMediaServerActivity, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
-import { enRouteBadge, filterAndSortMovies, filterOptions, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, searchLibrary } from './library';
+import { enRouteBadge, filterAndSortMovies, filterOptions, isLibraryMedia, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, searchLibrary } from './library';
 
 // Read once, before anything changes the address bar.
 const INITIAL_DEEP_LINK = parseMediaPath(window.location.pathname);
@@ -246,6 +246,8 @@ export default function BackstagePrototype() {
     const [onlyAvailable, setOnlyAvailable] = useState(false);
     const [onlyMine, setOnlyMine] = useState(false);
     const [libraryStates, setLibraryStates] = useState({});
+    const [libraryStatesLoaded, setLibraryStatesLoaded] = useState(false);
+    const [libraryStatesError, setLibraryStatesError] = useState(null);
     const [rentalsByMedia, setRentalsByMedia] = useState({});
     const [rentals, setRentals] = useState([]);
     const [maxActiveRentals, setMaxActiveRentals] = useState(DEFAULT_MAX_ACTIVE_RENTALS);
@@ -749,8 +751,12 @@ export default function BackstagePrototype() {
         .then(({mediaIds, states}) => {
             setAvailableMediaIds(new Set(mediaIds));
             setLibraryStates(states);
+            setLibraryStatesLoaded(true);
+            setLibraryStatesError(null);
         })
-        .catch(() => {});
+        .catch((error) => {
+            setLibraryStatesError(error?.message || 'État du serveur indisponible.');
+        });
 
     const refreshLibraryState = async ({sync = false} = {}) => {
         await loadRealMedias();
@@ -937,7 +943,10 @@ export default function BackstagePrototype() {
     };
 
 
-    const collectionMedias = movies.filter((movie) => movie.type === (collection === 'Séries' ? 'Série' : 'Film'));
+    const collectionMedias = movies.filter((movie) => (
+        movie.type === (collection === 'Séries' ? 'Série' : 'Film')
+        && isLibraryMedia(movie, libraryStates)
+    ));
     const topGenres = Object.entries(collectionMedias.reduce((counts, movie) => {
         movie.genre.forEach((genre) => { counts[genre] = (counts[genre] || 0) + 1; });
         return counts;
@@ -1834,7 +1843,7 @@ export default function BackstagePrototype() {
                     <div className="flex flex-wrap gap-2 mb-6">
                         <select aria-label="Trier par" value={sort.key} onChange={e => setSort(prev => ({ ...prev, key: e.target.value }))} className="text-xs rounded border px-2 py-1.5"><option value="createdAt">Date d'ajout</option><option value="title">Titre</option><option value="year">Année</option><option value="rating">Note</option></select>
                         <button onClick={() => setSort(prev => ({ ...prev, direction: prev.direction === 'asc' ? 'desc' : 'asc' }))} className="text-xs rounded border px-2 py-1.5">{sort.direction === 'asc' ? '↑ Croissant' : '↓ Décroissant'}</button>
-                        {[['genre', 'Genre', filterOptions(collectionMedias, 'genre')], ['director', collection === 'Séries' ? 'Créateur' : 'Réalisateur', filterOptions(collectionMedias, 'director')], ['status', 'Statut', ['À regarder', 'En cours', 'Terminé', 'Terminée']], ['support', 'Support', filterOptions(collectionMedias, 'supports')]].map(([key, label, options]) => <select key={key} aria-label={`Filtrer par ${label.toLowerCase()}`} value={filters[key]} onChange={e => setFilters(prev => ({ ...prev, [key]: e.target.value }))} className="text-xs rounded border px-2 py-1.5"><option value="">{label}</option>{options.map(option => <option key={option} value={option}>{option}</option>)}</select>)}
+                    {[['genre', 'Genre', filterOptions(collectionMedias, 'genre')], ['director', collection === 'Séries' ? 'Créateur' : 'Réalisateur', filterOptions(collectionMedias, 'director')], ['status', 'Statut', collection === 'Séries' ? ['À regarder', 'En cours', 'Terminé', 'Terminée'] : ['À regarder', 'En cours']], ['support', 'Support', filterOptions(collectionMedias, 'supports')]].map(([key, label, options]) => <select key={key} aria-label={`Filtrer par ${label.toLowerCase()}`} value={filters[key]} onChange={e => setFilters(prev => ({ ...prev, [key]: e.target.value }))} className="text-xs rounded border px-2 py-1.5"><option value="">{label}</option>{options.map(option => <option key={option} value={option}>{option}</option>)}</select>)}
                         <button type="button" onClick={() => setOnlyAvailable((value) => !value)} aria-pressed={onlyAvailable} className={`rounded border px-2 py-1.5 text-xs font-semibold transition ${onlyAvailable ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10'}`} title={collection === 'Séries' ? 'Séries présentes sur le serveur' : 'Films prêts à être lus sur le serveur'}>▶ Disponible maintenant</button>
                         <button type="button" onClick={() => setOnlyMine((value) => !value)} aria-pressed={onlyMine} className={`rounded border px-2 py-1.5 text-xs font-semibold transition ${onlyMine ? 'border-[#635bff] bg-[#635bff] text-white' : 'border-[#635bff]/40 text-[#635bff] hover:bg-[#635bff]/10'}`} title="Les titres que tu as loués">Mes locations</button>
                         <button onClick={() => { setFilters({ genre: '', director: '', status: '', support: '' }); setOnlyAvailable(false); setOnlyMine(false); }} className="text-xs text-[#635bff] px-2">Réinitialiser</button>
@@ -1852,7 +1861,14 @@ export default function BackstagePrototype() {
                         </div>
                     )}
 
-                    {catalogueLoading && movies.length === 0 && !catalogueError && (
+                    {libraryStatesError && !libraryStatesLoaded && (
+                        <div role="alert" className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-sm ${isDarkMode ? 'border-rose-400/30 bg-rose-500/10 text-rose-100' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
+                            <span>La bibliothèque du serveur n'a pas pu être chargée.</span>
+                            <button type="button" onClick={refreshAvailableMediaIds} className="rounded-lg bg-[#635bff] px-3 py-2 text-xs font-semibold text-white">Réessayer</button>
+                        </div>
+                    )}
+
+                    {((catalogueLoading && movies.length === 0) || (!libraryStatesLoaded && !libraryStatesError)) && !catalogueError && (
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5" aria-busy="true" aria-label="Chargement de la bibliothèque">
                             {Array.from({length: 12}, (_, index) => <div key={index} className="aspect-[2/3] animate-pulse rounded-xl bg-current/10" />)}
                         </div>
@@ -1967,7 +1983,7 @@ export default function BackstagePrototype() {
                         </div>
                     )}
 
-                    {filteredMovies.length === 0 && !catalogueLoading && !catalogueError && (
+                    {filteredMovies.length === 0 && !catalogueLoading && !catalogueError && libraryStatesLoaded && (
                         <div className={`py-20 text-center font-mono text-sm ${isDarkMode ? 'text-white/40' : 'text-[#425466]'
                             }`}>
                             {collection === 'Séries' ? 'Aucune série ne correspond à ce filtre.' : 'Aucun film ne correspond à ce filtre.'}

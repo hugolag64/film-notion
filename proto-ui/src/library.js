@@ -127,6 +127,13 @@ export function filterOptions(movies, field) {
     return [...new Set(values.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'fr'));
 }
 
+/** A library title must be tracked by the media server. Completed films live
+ * in the user's journal; completed series remain in the series library. */
+export function isLibraryMedia(media, states) {
+    if (!media?.id || !states?.[media.id]) return false;
+    return !(media.type === 'Film' && ['Terminé', 'Terminée'].includes(media.status));
+}
+
 // Shareable address of a fiche: /film/<id> or /serie/<id>.
 export function mediaPath(media) {
     if (!media?.id) return undefined;

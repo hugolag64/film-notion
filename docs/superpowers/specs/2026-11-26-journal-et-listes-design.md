@@ -61,9 +61,9 @@ L'utilisateur a choisi A.
 - Modifier ou supprimer une entrée depuis la page Journal.
 - Toutes les routes du journal ne renvoient que les entrées de l'utilisateur connecté (admin compris).
 
-**Lien avec l'état « vu » existant** (`user_media_state` : statut « Terminé », note) — choix du designer, le journal est la source de vérité :
-- Noter ou marquer vu un film de la bibliothèque, par le bouton « Vu » **ou** par l'ancien chemin (`PATCH /medias/{id}/personal` avec note ou statut vu), crée une entrée de journal datée du jour **et** met à jour `user_media_state` (statut « Terminé », note de l'entrée la plus récente). Les filtres actuels de la bibliothèque continuent de marcher sans réécriture.
-- Pour l'affichage et les filtres de la bibliothèque, un film compte comme vu par l'utilisateur s'il a un état « Terminé » / une note **ou** au moins une entrée de journal avec le même `tmdb_id`. Ainsi un film du journal qui arrive plus tard sur le serveur apparaît directement « vu ».
+**Lien avec l'état « vu » existant** (`user_media_state` : statut « Terminé », note) — le journal est la source de vérité :
+- Noter ou marquer vu un film de la bibliothèque, par le bouton « Vu » **ou** par l'ancien chemin (`PATCH /medias/{id}/personal` avec note ou statut vu), crée une entrée de journal datée du jour **et** met à jour `user_media_state` (statut « Terminé », note de l'entrée la plus récente).
+- Un film vu par l'utilisateur courant est retiré de sa liste Films et reste dans son Journal, même s'il est encore présent ou demandé sur le serveur. Cette règle s'applique aussi lorsqu'un film du journal arrive plus tard sur le serveur.
 - Modifier une entrée recopie sa note dans `user_media_state` si c'est l'entrée la plus récente. Supprimer la dernière entrée d'un film ne touche pas `user_media_state` (pas d'effacement implicite de l'historique ancien).
 - Film de la bibliothèque sans `tmdb_id` : le bouton « Vu » tente de le relier à TMDB (même logique que `/medias/{id}/tmdb-rating`) ; en cas d'échec, seul `user_media_state` est mis à jour, comme aujourd'hui.
 
@@ -86,7 +86,7 @@ L'utilisateur a choisi A.
   [affiche] Avatar 3 · Sort le 17/12 · ajouté par Léa
   [affiche] Dune 2   · Au cinéma    · ajouté par toi    ✓ Vu
   ```
-- **Marque « Vu »** : si l'utilisateur connecté a au moins une entrée de journal pour ce film, le film porte « ✓ Vu » — visible par lui seul. Le film **reste dans la liste** (décision de l'utilisateur).
+- **Marque « Vu »** : si l'utilisateur connecté a au moins une entrée de journal pour ce film, il est visible dans son Journal et retiré de sa liste Films. Cette visibilité reste privée à cet utilisateur.
 
 ## Laissé au builder
 

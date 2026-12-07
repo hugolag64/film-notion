@@ -4,7 +4,7 @@ Date : 2026-11-26 · Statut : approuvé
 
 ## Intention
 
-La bibliothèque Films est partagée entre colocs. Aujourd'hui elle mélange les films présents sur le serveur et les films seulement demandés, avec des badges de support (Serveur / Physique / Streaming / Cinéma) peu utiles. Pour l'utilisateur, la bibliothèque = « ce qui est sur le serveur ou demandé au serveur » ; il veut voir d'un coup d'œil ce qui est prêt, ce qui arrive (souvent parce que le film est au cinéma), et retrouver vite ses propres locations.
+La bibliothèque Films est partagée entre colocs. Pour l'utilisateur, elle contient « ce qui est sur le serveur ou demandé au serveur » ; un film déjà vu sort de la liste Films et reste dans le Journal personnel. Il veut voir d'un coup d'œil ce qui est prêt, ce qui arrive (souvent parce que le film est au cinéma), et retrouver vite ses propres locations.
 
 Premier de cinq projets (suivants : journal « Vu » + listes partagées, cinéma + agenda, social, quotidien).
 
@@ -12,13 +12,14 @@ Premier de cinq projets (suivants : journal « Vu » + listes partagées, ciném
 
 - Grille principale = films présents sur le serveur uniquement.
 - Rangée « En route » au-dessus de la grille, visible par tous, pour les films demandés pas encore disponibles.
+- Les films vus par l'utilisateur courant sont absents de Films et restent consultables dans son Journal.
 - Un seul badge visible et coloré par film, qui dit l'essentiel.
 - Filtre « Mes locations » pour qu'un coloc retrouve ses films loués.
 
 ## Non-objectifs
 
 - Vraie programmation en salle (projet 3).
-- Journal « Vu », listes (projet 2).
+- Listes partagées (projet 2).
 - Changement du modèle de données (seul `/library/available` est élargi).
 
 ## Approche retenue
@@ -30,9 +31,10 @@ Une seule approche sensée : **l'essentiel côté interface, plus un petit élar
 ## Design
 
 **Répartition** (film de la vue Films) :
-- Prêt sur Jellyfin → grille principale.
+- Prêt sur Jellyfin et pas encore vu par l'utilisateur → grille principale.
 - Suivi par le serveur mais pas prêt (`requested`, `searching`, `downloading`, `error`, ou `available`/`imported` sans Jellyfin) → rangée « En route ».
-- Aucun état de disponibilité (ni sur le serveur ni demandé, ex. ancien « Physique ») → reste dans la grille, sans badge, en attendant le journal « Vu ».
+- Aucun état de disponibilité (ni sur le serveur ni demandé) → absent de la bibliothèque.
+- Film déjà vu par l'utilisateur → absent de Films, conservé dans son Journal même s'il est encore sur le serveur.
 
 **Badges de la grille** : uniquement liés à la location de l'utilisateur courant — « Ta location · J-x » (location active, via `rentalExpiryLabel`) ou « Gardé » (`kept` / `keep_requested`). Pas de badge sinon. Les badges de support Serveur / Physique / Streaming / Cinéma (vers `BackstagePrototype.jsx:1779-1794`) sont supprimés de la carte.
 
