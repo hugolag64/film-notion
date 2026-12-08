@@ -482,7 +482,8 @@ async def search_tmdb(query: str):
             "release_date": r.get("release_date") or "",
             "poster_url": poster_url,
             "backdrop_url": backdrop_url,
-            "overview": r.get("overview") or ""
+            "overview": r.get("overview") or "",
+            "genre_ids": r.get("genre_ids") or [],
         })
     return out
 
@@ -498,6 +499,7 @@ async def search_tmdb_tv(query: str, tmdb: TMDBClient):
         "poster_url": tmdb.get_poster_url(result),
         "backdrop_url": tmdb.get_backdrop_url(result),
         "overview": result.get("overview") or "",
+        "genre_ids": result.get("genre_ids") or [],
     } for result in results]
 
 

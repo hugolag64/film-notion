@@ -241,7 +241,30 @@ def test_search_series_uses_tv_results(fake_tmdb):
         "poster_url": "https://image.tmdb.org/t/p/w500/poster.jpg",
         "backdrop_url": "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
         "overview": "Des employés séparent leurs souvenirs professionnels et personnels.",
+        "genre_ids": [],
     }]
+
+
+def test_search_keeps_genre_ids_for_films_and_series(monkeypatch):
+    from backend import api
+
+    class DocumentaryTMDB:
+        async def search_movie(self, query):
+            return [{"id": 7, "title": "Doc", "genre_ids": [99]}]
+
+        async def search_tv(self, query):
+            return [{"id": 8, "name": "Série doc", "genre_ids": [99]}]
+
+        def get_poster_url(self, result):
+            return None
+
+        def get_backdrop_url(self, result):
+            return None
+
+    monkeypatch.setattr(api, "TMDBClient", DocumentaryTMDB)
+
+    assert asyncio.run(api.search_tmdb("doc"))[0]["genre_ids"] == [99]
+    assert asyncio.run(api.search_tmdb_tv("doc", DocumentaryTMDB()))[0]["genre_ids"] == [99]
 
 
 def test_create_series_aborts_without_persisting_when_a_season_is_unavailable(fake_tmdb, store):
