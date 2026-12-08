@@ -14,7 +14,7 @@ import SeenDialog from './components/SeenDialog';
 import useLayer from './useLayer';
 import { useAuth } from './auth-context';
 import { fetchPlaybackHealth, fetchMedias, updateMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, fetchMediaServerActivity, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
-import { enRouteBadge, filterAndSortMovies, filterOptions, isLibraryMedia, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, searchLibrary } from './library';
+import { collectionOf, documentaryResults, enRouteBadge, filterAndSortMovies, filterOptions, inCollection, isLibraryMedia, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, sameShelf, searchLibrary, tmdbSearchEntries } from './library';
 
 // Read once, before anything changes the address bar.
 const INITIAL_DEEP_LINK = parseMediaPath(window.location.pathname);
@@ -222,6 +222,8 @@ export default function BackstagePrototype() {
     const [dashboardLoading, setDashboardLoading] = useState(true);
     const [dashboardError, setDashboardError] = useState(null);
     const [collection, setCollection] = useState('Films');
+    // Documentaires only: 'all' | 'single' | 'series'.
+    const [docFilter, setDocFilter] = useState('all');
     const [catalogueLoading, setLoading] = useState(true);
     const [catalogueError, setError] = useState(null);
     const [activeFilter, setActiveFilter] = useState('all');
@@ -739,8 +741,11 @@ export default function BackstagePrototype() {
                 pendingDeepLink.current = null;
                 const target = mapped.find((media) => media.id === link.id);
                 if (!target) showToast('Ce titre n’est plus dans la bibliothèque.', 'info');
-                else if (target.type === 'Série') openSeries(target);
-                else openMovie(target);
+                else {
+                    changeCollection(collectionOf(target));
+                    if (target.type === 'Série') openSeries(target);
+                    else openMovie(target);
+                }
             }
         } catch (err) {
             console.error('Erreur de chargement des médias:', err);
@@ -855,6 +860,7 @@ export default function BackstagePrototype() {
         const local = movies.find((movie) => movie.id === media.id);
         const resolved = local || (media.poster ? media : mapMediaToMovie(media));
         if (!resolved) return;
+        changeCollection(collectionOf(resolved));
         if (resolved.type === 'Série') openSeries(resolved);
         else openMovie(resolved);
     };
@@ -911,7 +917,7 @@ export default function BackstagePrototype() {
         setMobileSearchOpen(false);
         setSearchQuery('');
         if (result.source === 'library') {
-            setCollection(result.media.type === 'Série' ? 'Séries' : 'Films');
+            changeCollection(collectionOf(result.media));
             setActiveView('library');
             if (result.media.type === 'Série') openSeries(result.media);
             else openMovie(result.media);
@@ -962,9 +968,9 @@ export default function BackstagePrototype() {
 
 
     const collectionMedias = useMemo(() => movies.filter((movie) => (
-        movie.type === (collection === 'Séries' ? 'Série' : 'Film')
+        inCollection(movie, collection, docFilter)
         && isLibraryMedia(movie, libraryStates)
-    )), [movies, collection, libraryStates]);
+    )), [movies, collection, docFilter, libraryStates]);
     const filteredMovies = useMemo(() => filterAndSortMovies(collectionMedias, { ...filters, query: searchQuery }, sort)
         .filter((movie) => activeFilter === 'all'
             || (activeFilter === 'watchlist' ? movie.isWatchlist : movie.isFavorite))
@@ -972,15 +978,14 @@ export default function BackstagePrototype() {
         .filter((movie) => !onlyMine || isOpenRental(rentalsByMedia[movie.id])),
     [collectionMedias, filters, searchQuery, sort, activeFilter, availableMediaIds, onlyMine, onlyAvailable, rentalsByMedia]);
     // Keep titles that are not ready in their own, optional row.
-    const enRouteMovies = collection === 'Films' ? filteredMovies.filter((movie) => libraryPlacement(movie.id, libraryStates) === 'enRoute') : [];
-    const gridMovies = collection === 'Films'
-        ? filteredMovies.filter((movie) => libraryPlacement(movie.id, libraryStates) === 'grid')
-        : filteredMovies;
+    const isEnRoute = (movie) => movie.type === 'Film' && libraryPlacement(movie.id, libraryStates) === 'enRoute';
+    const enRouteMovies = filteredMovies.filter(isEnRoute);
+    const gridMovies = filteredMovies.filter((movie) => !isEnRoute(movie));
     const libraryFilterCount = Object.values(filters).filter(Boolean).length
         + Number(Boolean(searchQuery.trim())) + Number(activeFilter !== 'all') + Number(onlyAvailable) + Number(onlyMine);
     // Progressive rendering: 48 posters at a time instead of the whole catalogue.
     // The window resets whenever the collection, filters, sort or search change.
-    const libraryKey = JSON.stringify([collection, filters, sort, searchQuery, activeFilter, onlyAvailable, onlyMine]);
+    const libraryKey = JSON.stringify([collection, docFilter, filters, sort, searchQuery, activeFilter, onlyAvailable, onlyMine]);
     const visibleCount = libraryWindow.key === libraryKey ? libraryWindow.count : LIBRARY_BATCH_SIZE;
     const visibleMovies = gridMovies.slice(0, visibleCount);
     const showMoreMovies = () => setLibraryWindow({key: libraryKey, count: visibleCount + LIBRARY_BATCH_SIZE});
@@ -1003,10 +1008,13 @@ export default function BackstagePrototype() {
                     const libraryMatches = allLibraryMatches
                         .slice(0, 5)
                         .map((media) => ({source: 'library', media, title: media.title, year: media.year, poster: media.poster}));
-                    const libraryIds = new Set(libraryMatches.map((item) => String(item.media.tmdbId || item.media.title).toLocaleLowerCase()));
-                    const tmdbMatches = (results || []).filter((item) => !libraryIds.has(String(item.tmdb_id || item.title).toLocaleLowerCase()))
-                        .slice(0, 5)
-                        .map((item) => ({source: 'tmdb', ...item}));
+                    const shownIds = new Set(libraryMatches.map((item) => item.media.tmdbId).filter(Boolean));
+                    // Titles never linked to TMDB can only be recognised by name.
+                    const unlinkedTitles = new Set(libraryMatches.filter((item) => !item.media.tmdbId).map((item) => item.title.toLocaleLowerCase()));
+                    const candidates = (collection === 'Documentaires' ? documentaryResults(results) : results || [])
+                        .filter((item) => !unlinkedTitles.has(String(item.title).toLocaleLowerCase()));
+                    const ownedFilms = movies.filter((movie) => movie.type === 'Film' && isLibraryMedia(movie, libraryStates));
+                    const tmdbMatches = tmdbSearchEntries(candidates, shownIds, ownedFilms).slice(0, 5);
                     setHeaderSearchResults([...libraryMatches, ...tmdbMatches]);
                 }
             } catch {
@@ -1022,7 +1030,7 @@ export default function BackstagePrototype() {
             }
         }, 300);
         return () => window.clearTimeout(timer);
-    }, [searchQuery, filteredMovies, collection]);
+    }, [searchQuery, filteredMovies, collection, movies, libraryStates]);
 
     // Toggle Favorite
     const toggleFavorite = async (id, e) => {
@@ -1293,6 +1301,7 @@ export default function BackstagePrototype() {
     const changeCollection = (nextCollection) => {
         if (nextCollection === collection) return;
         setCollection(nextCollection);
+        setDocFilter('all');
         setActiveFilter('all');
         setFilters({ genre: '', director: '', status: '', support: '' });
         setSearchQuery('');
@@ -1303,6 +1312,7 @@ export default function BackstagePrototype() {
     };
 
     const resetLibraryFilters = () => {
+        setDocFilter('all');
         setActiveFilter('all');
         setFilters({ genre: '', director: '', status: '', support: '' });
         setSearchQuery('');
@@ -1315,6 +1325,7 @@ export default function BackstagePrototype() {
         pendingLibraryFocus.current = true;
         setActiveView('library');
         setCollection(mediaCollection);
+        setDocFilter('all');
         setActiveFilter('all');
         setFilters({genre: '', director: '', status: '', support: '', [key]: value});
         setSearchQuery('');
@@ -1544,7 +1555,7 @@ export default function BackstagePrototype() {
                 <div className="mx-auto flex min-h-16 w-full max-w-[1536px] flex-wrap items-center justify-between gap-x-4 px-4 sm:px-6 lg:grid lg:h-16 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:flex-nowrap">
                     <div className="flex h-16 shrink-0 items-center gap-3 sm:gap-4 lg:h-auto">
                         <img src="/static/Logo.png" alt="Backstage" className="h-9 w-auto object-contain sm:h-10" />
-                        <div className="hidden sm:block">
+                        <div className="hidden sm:block lg:hidden 2xl:block">
                             <span className={`font-serif italic font-bold text-xl tracking-tighter ${isDarkMode ? 'text-white' : 'text-[#0a2540]'
                                 }`}>
                                 BACKSTAGE
@@ -1552,10 +1563,10 @@ export default function BackstagePrototype() {
                         </div>
                     </div>
 
-                    <div className={`${mobileSearchOpen ? 'flex' : 'hidden'} order-last basis-full items-center pb-3 lg:order-none lg:flex lg:basis-auto lg:min-w-0 lg:justify-self-center lg:gap-5 lg:pb-0`}>
+                    <div className={`${mobileSearchOpen ? 'flex' : 'hidden'} order-last basis-full items-center pb-3 lg:order-none lg:flex lg:basis-auto lg:min-w-0 lg:justify-self-center lg:gap-3 lg:pb-0 2xl:gap-5`}>
                     <nav className="hidden shrink-0 lg:block" aria-label="Navigation principale">
-                        <div className={`flex items-center gap-6 whitespace-nowrap text-sm font-semibold ${isDarkMode ? 'text-white/60' : 'text-[#425466]'}`}>
-                            {[['dashboard', 'Accueil'], ['library', 'Films'], ['library', 'Séries'], ['journal', 'Journal'], ['lists', 'Listes']].map(([view, label]) => {
+                        <div className={`flex items-center gap-3 whitespace-nowrap text-sm font-semibold 2xl:gap-6 ${isDarkMode ? 'text-white/60' : 'text-[#425466]'}`}>
+                            {[['dashboard', 'Accueil'], ['library', 'Films'], ['library', 'Séries'], ['library', 'Documentaires'], ['journal', 'Journal'], ['lists', 'Listes']].map(([view, label]) => {
                                 const selected = view === 'library' ? activeView === 'library' && collection === label : activeView === view;
                                 return <button key={label} type="button" onClick={() => view === 'library' ? (setActiveView('library'), changeCollection(label)) : setActiveView(view)} className={`border-b-2 px-1 pb-2 pt-2 transition-all ${selected ? 'border-b-2 border-[#635bff] text-[#635bff]' : 'border-transparent hover:border-[#635bff]/40 hover:text-[#635bff]'}`}>
                                     {label}
@@ -1563,12 +1574,12 @@ export default function BackstagePrototype() {
                             })}
                         </div>
                     </nav>
-                    <div className="relative w-full lg:w-40 lg:min-w-[8rem] lg:shrink xl:w-56" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeaderSearchOpen(false); }}>
+                    <div className="relative w-full lg:w-40 lg:min-w-[8rem] lg:shrink 2xl:w-56" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeaderSearchOpen(false); }}>
                             <input
                                 ref={mobileSearchInputRef}
                                 type="search"
-                                aria-label={collection === 'Séries' ? 'Rechercher une série' : 'Rechercher un film'}
-                                placeholder={collection === 'Séries' ? 'Série, créateur…' : 'Film, réalisateur…'}
+                                aria-label={collection === 'Documentaires' ? 'Rechercher un documentaire' : collection === 'Séries' ? 'Rechercher une série' : 'Rechercher un film'}
+                                placeholder={collection === 'Documentaires' ? 'Documentaire, réalisateur…' : collection === 'Séries' ? 'Série, créateur…' : 'Film, réalisateur…'}
                                 value={searchQuery}
                                 onFocus={() => setHeaderSearchOpen(true)}
                                 onChange={(e) => { setSearchQuery(e.target.value); setHeaderSearchOpen(true); }}
@@ -1589,7 +1600,7 @@ export default function BackstagePrototype() {
                                     <span className="h-12 w-8 shrink-0 overflow-hidden rounded bg-current/10">{(result.poster || result.poster_url) && <img src={result.poster || result.poster_url} alt="" className="h-full w-full object-cover" />}</span>
                                     <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{result.title}</span><span className="mt-0.5 block text-xs opacity-75">{result.year || result.release_date?.slice(0, 4) || 'Année inconnue'} · {result.source === 'library' ? 'Dans ma bibliothèque' : (isAdmin ? 'Disponible sur TMDB' : 'Pas encore sur le serveur')}</span></span>
                                 </button>)}
-                                {!headerSearchLoading && headerSearchTotal.total > 5 && headerSearchTotal.count > 0 && <button type="button" onClick={showAllSearchResults} className="mt-1 w-full rounded-lg border border-[#635bff]/30 px-2 py-2 text-xs font-semibold text-[#635bff] transition hover:bg-[#635bff]/10">Voir les {headerSearchTotal.count} {headerSearchTotal.collection === 'Séries' ? 'séries' : 'films'} dans la bibliothèque</button>}
+                                {!headerSearchLoading && headerSearchTotal.total > 5 && headerSearchTotal.count > 0 && <button type="button" onClick={showAllSearchResults} className="mt-1 w-full rounded-lg border border-[#635bff]/30 px-2 py-2 text-xs font-semibold text-[#635bff] transition hover:bg-[#635bff]/10">Voir les {headerSearchTotal.count} {headerSearchTotal.collection.toLocaleLowerCase()} dans la bibliothèque</button>}
                                 {!headerSearchLoading && headerSearchResults.filter((result) => result.source !== 'library').map((result) => <button key={`${result.source}-${result.tmdb_id || result.media?.id}`} type="button" onClick={() => openHeaderSearchResult(result)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-[#635bff]/10">
                                     <span className="h-12 w-8 shrink-0 overflow-hidden rounded bg-current/10">{(result.poster || result.poster_url) && <img src={result.poster || result.poster_url} alt="" className="h-full w-full object-cover" />}</span>
                                     <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{result.title}</span><span className="mt-0.5 block text-xs opacity-75">{result.year || result.release_date?.slice(0, 4) || 'Année inconnue'} · {result.source === 'library' ? 'Dans ma bibliothèque' : (isAdmin ? 'Disponible sur TMDB' : 'Pas encore sur le serveur')}</span></span>
@@ -1658,6 +1669,7 @@ export default function BackstagePrototype() {
                         {key: 'dashboard', label: 'Accueil', selected: activeView === 'dashboard', onClick: () => setActiveView('dashboard'), icon: <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 10.5 12 4l8.5 6.5V20a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z" />},
                         {key: 'films', label: 'Films', selected: activeView === 'library' && collection === 'Films', onClick: () => { setActiveView('library'); changeCollection('Films'); }, icon: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path strokeLinecap="round" d="M3.5 9h17M3.5 15h17M8 5v14M16 5v14" /></>},
                         {key: 'series', label: 'Séries', selected: activeView === 'library' && collection === 'Séries', onClick: () => { setActiveView('library'); changeCollection('Séries'); }, icon: <><rect x="3.5" y="6" width="17" height="12" rx="2" /><path strokeLinecap="round" strokeLinejoin="round" d="M9 21h6M8.5 2.5 12 6l3.5-3.5" /></>},
+                        {key: 'docs', label: 'Docs', ariaLabel: 'Documentaires', selected: activeView === 'library' && collection === 'Documentaires', onClick: () => { setActiveView('library'); changeCollection('Documentaires'); }, icon: <><circle cx="12" cy="12" r="8.5" /><path strokeLinecap="round" strokeLinejoin="round" d="M3.5 12h17M12 3.5c2.5 2.4 3.7 5.2 3.7 8.5s-1.2 6.1-3.7 8.5c-2.5-2.4-3.7-5.2-3.7-8.5S9.5 5.9 12 3.5z" /></>},
                         {key: 'carnet', label: 'Carnet', selected: activeView === 'journal' || activeView === 'lists', onClick: () => setActiveView('journal'), icon: <><path strokeLinecap="round" strokeLinejoin="round" d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z" /><path strokeLinecap="round" d="M6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></>},
                         {key: 'add', label: isAdmin ? 'Ajouter' : 'Louer', selected: showAddDialog, onClick: () => setShowAddDialog(true), icon: <><circle cx="12" cy="12" r="8.5" /><path strokeLinecap="round" d="M12 8v8M8 12h8" /></>},
                         ...(user?.role === 'admin' ? [{key: 'admin', label: 'Admin', selected: showAdminCenter, onClick: () => setShowAdminCenter(true), icon: <><circle cx="12" cy="12" r="3" /><path strokeLinecap="round" strokeLinejoin="round" d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>}] : []),
@@ -1665,9 +1677,10 @@ export default function BackstagePrototype() {
                         <button
                             key={tab.key}
                             type="button"
+                            aria-label={tab.ariaLabel}
                             onClick={() => { setMobileSearchOpen(false); tab.onClick(); }}
-                            aria-current={tab.selected && ['dashboard', 'films', 'series', 'carnet'].includes(tab.key) ? 'page' : undefined}
-                            className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-xs font-semibold transition-colors ${tab.selected ? 'text-[#635bff]' : isDarkMode ? 'text-white/70' : 'text-[#425466]'}`}
+                            aria-current={tab.selected && ['dashboard', 'films', 'series', 'docs', 'carnet'].includes(tab.key) ? 'page' : undefined}
+                            className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-xs font-semibold transition-colors ${tab.selected ? 'text-[#635bff]' : isDarkMode ? 'text-white/70' : 'text-[#425466]'}`}
                         >
                             <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">{tab.icon}</svg>
                             {tab.label}
@@ -1763,6 +1776,9 @@ export default function BackstagePrototype() {
                     </div>
 
                     <div className={`mb-3 flex flex-wrap items-center gap-2 border-b pb-3 ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`}>
+                        {collection === 'Documentaires' && <div role="group" aria-label="Format" className={`flex rounded-lg border p-0.5 ${isDarkMode ? 'border-white/15' : 'border-[#e3e8ee] bg-white'}`}>
+                            {[['all', 'Tout'], ['single', 'En une fois'], ['series', 'Séries']].map(([value, label]) => <button key={value} type="button" aria-pressed={docFilter === value} onClick={() => setDocFilter(value)} className={`min-h-9 whitespace-nowrap rounded-md px-3 text-sm font-medium transition ${docFilter === value ? 'bg-[#635bff] text-white' : isDarkMode ? 'text-white/75 hover:bg-white/10' : 'text-[#425466] hover:bg-[#f6f9fc]'}`}>{label}</button>)}
+                        </div>}
                         <select aria-label="Afficher" value={activeFilter} onChange={(event) => setActiveFilter(event.target.value)} className={`min-h-10 rounded-lg border px-3 text-sm ${isDarkMode ? 'border-white/15 bg-white/5 text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
                             <option value="all">Toute la bibliothèque</option>
                             <option value="watchlist">Watchlist</option>
@@ -1772,7 +1788,7 @@ export default function BackstagePrototype() {
                         <button ref={libraryFiltersButton} data-library-filter-toggle="true" type="button" aria-expanded={libraryFiltersOpen} onClick={() => setLibraryFiltersOpen((open) => !open)} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#635bff] ${libraryFiltersOpen || libraryFilterCount ? 'border-[#635bff]/50 text-[#635bff]' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>
                             Filtres{libraryFilterCount > 0 ? ` · ${libraryFilterCount}` : ''}
                         </button>
-                        {collection === 'Films' && enRouteMovies.length > 0 && <button type="button" aria-pressed={showEnRoute} onClick={() => setShowEnRoute((visible) => !visible)} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition ${showEnRoute ? 'border-[#635bff] bg-[#635bff] text-white' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>En route · {enRouteMovies.length}</button>}
+                        {enRouteMovies.length > 0 && <button type="button" aria-pressed={showEnRoute} onClick={() => setShowEnRoute((visible) => !visible)} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition ${showEnRoute ? 'border-[#635bff] bg-[#635bff] text-white' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>En route · {enRouteMovies.length}</button>}
                         <div className="ml-auto flex items-center gap-2">
                             <label htmlFor="library-sort" className={`text-sm ${isDarkMode ? 'text-white/55' : 'text-[#425466]'}`}>Trier</label>
                             <select id="library-sort" aria-label="Trier par" value={sort.key} onChange={(event) => setSort((previous) => ({...previous, key: event.target.value}))} className={`min-h-10 rounded-lg border px-3 text-sm ${isDarkMode ? 'border-white/15 bg-white/5 text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
@@ -1907,8 +1923,8 @@ export default function BackstagePrototype() {
                         <div className={`py-20 text-center font-mono text-sm ${isDarkMode ? 'text-white/40' : 'text-[#425466]'
                             }`}>
                             {filteredMovies.length === 0
-                                ? (collection === 'Séries' ? 'Aucune série ne correspond à ce filtre.' : 'Aucun film ne correspond à ce filtre.')
-                                : (collection === 'Séries' ? 'Aucune série disponible à regarder.' : 'Aucun film disponible à regarder.')}
+                                ? (collection === 'Documentaires' ? 'Aucun documentaire ne correspond à ce filtre.' : collection === 'Séries' ? 'Aucune série ne correspond à ce filtre.' : 'Aucun film ne correspond à ce filtre.')
+                                : (collection === 'Documentaires' ? 'Aucun documentaire à regarder.' : collection === 'Séries' ? 'Aucune série disponible à regarder.' : 'Aucun film disponible à regarder.')}
                             {libraryFilterCount > 0 && <button type="button" onClick={resetLibraryFilters} className="mx-auto mt-3 block rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff]">Effacer les filtres</button>}
                         </div>
                     )}
@@ -1943,10 +1959,10 @@ export default function BackstagePrototype() {
                     onUseOriginalTitle={useOriginalSeriesTitle}
                     seasonRentals={rentals.filter((rental) => rental.media_id === selectedSeries.id && rental.rental_scope === 'season')}
                     onRequestParts={requestSeriesParts}
-                    canExploreGenre={(genre) => movies.some((media) => media.type === 'Série' && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.genre?.includes(genre))}
-                    onExploreGenre={(genre) => exploreLibrary('Séries', 'genre', genre)}
-                    canExploreCreator={(creator) => movies.some((media) => media.type === 'Série' && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.director === creator)}
-                    onExploreCreator={(creator) => exploreLibrary('Séries', 'director', creator)}
+                    canExploreGenre={(genre) => movies.some((media) => sameShelf(media, selectedSeries) && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.genre?.includes(genre))}
+                    onExploreGenre={(genre) => exploreLibrary(collectionOf(selectedSeries), 'genre', genre)}
+                    canExploreCreator={(creator) => movies.some((media) => sameShelf(media, selectedSeries) && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.director === creator)}
+                    onExploreCreator={(creator) => exploreLibrary(collectionOf(selectedSeries), 'director', creator)}
                     rentalPanel={selectedRental && (
                         <div className="rounded-xl border border-[#635bff]/30 bg-[#635bff]/5 p-4 text-xs">
                             <div>Location : <strong>{rentalStatusLabel(selectedRental)}</strong></div>
@@ -2030,8 +2046,8 @@ export default function BackstagePrototype() {
                                     <h2 className="text-3xl font-serif font-bold leading-tight tracking-tight text-white drop-shadow-md">{selectedMovie.title}</h2>
                                     <p className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-white/80">
                                         <span>R\u00e9alis\u00e9 par</span>
-                                        {movies.some((movie) => movie.type === 'Film' && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.director === selectedMovie.director)
-                                            ? <button type="button" onClick={() => exploreLibrary('Films', 'director', selectedMovie.director)} className="underline decoration-white/40 underline-offset-2 hover:decoration-white">{selectedMovie.director}</button>
+                                        {movies.some((movie) => sameShelf(movie, selectedMovie) && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.director === selectedMovie.director)
+                                            ? <button type="button" onClick={() => exploreLibrary(collectionOf(selectedMovie), 'director', selectedMovie.director)} className="underline decoration-white/40 underline-offset-2 hover:decoration-white">{selectedMovie.director}</button>
                                             : <span>{selectedMovie.director}</span>}
                                         {tmdbRating.mediaId === selectedMovie.id && tmdbRating.runtime && <span>\u00b7 {formatRuntime(tmdbRating.runtime)}</span>}
                                     </p>
@@ -2335,10 +2351,10 @@ export default function BackstagePrototype() {
                                     </h3>
                                     <div className="flex flex-wrap gap-1.5 mb-3">
                                         {selectedMovie.genre.map((genre) => {
-                                            const canExplore = movies.some((movie) => movie.type === 'Film' && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.genre?.includes(genre));
+                                            const canExplore = movies.some((movie) => sameShelf(movie, selectedMovie) && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.genre?.includes(genre));
                                             return <span key={genre} className={`text-xs font-mono px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${isDarkMode ? 'bg-white/5 text-white/80 border-white/10' : 'bg-[#f6f9fc] text-[#0a2540] border-[#e3e8ee]'}`}>
                                                 {canExplore
-                                                    ? <button type="button" onClick={() => exploreLibrary('Films', 'genre', genre)} title={`Voir les films du genre ${genre}`} className="hover:text-[#635bff]">#{genre}</button>
+                                                    ? <button type="button" onClick={() => exploreLibrary(collectionOf(selectedMovie), 'genre', genre)} title={`Voir les ${collectionOf(selectedMovie).toLocaleLowerCase()} du genre ${genre}`} className="hover:text-[#635bff]">#{genre}</button>
                                                     : <span>#{genre}</span>}
                                                 {isAdmin && selectedMovie.genre.length > 1 && <button type="button" onClick={() => handleRemoveGenre(selectedMovie.id, genre)} className="ml-0.5 text-xs font-bold hover:text-red-500" title="Supprimer ce genre">×</button>}
                                             </span>;
