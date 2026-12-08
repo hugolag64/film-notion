@@ -139,6 +139,50 @@ export function isLibraryMedia(media, states) {
     return true;
 }
 
+// A documentary is not a media type: it is a film or a series of that genre.
+export const DOCUMENTARY_GENRE_ID = 99;
+
+export function isDocumentary(media) {
+    return (media?.genre || media?.categories || []).some((genre) => normalizeSearchText(genre) === 'documentaire');
+}
+
+export function collectionOf(media) {
+    if (isDocumentary(media)) return 'Documentaires';
+    return media?.type === 'Série' ? 'Séries' : 'Films';
+}
+
+/** `docFilter` ('all' | 'single' | 'series') only narrows the documentary shelf. */
+export function inCollection(media, collection, docFilter = 'all') {
+    if (collection !== 'Documentaires') {
+        return !isDocumentary(media) && media.type === (collection === 'Séries' ? 'Série' : 'Film');
+    }
+    if (!isDocumentary(media)) return false;
+    if (docFilter === 'single') return media.type === 'Film';
+    if (docFilter === 'series') return media.type === 'Série';
+    return media.type === 'Film' || media.type === 'Série';
+}
+
+export function sameShelf(a, b) {
+    return a?.type === b?.type && collectionOf(a) === collectionOf(b);
+}
+
+export function documentaryResults(results) {
+    return (results || []).filter((result) => result.genre_ids?.includes(DOCUMENTARY_GENRE_ID));
+}
+
+/** TMDB film suggestions: those already listed are dropped, owned ones open the library fiche. */
+export function tmdbSearchEntries(results, shownTmdbIds, ownedFilms) {
+    const owned = new Map(ownedFilms.filter((media) => media.tmdbId).map((media) => [media.tmdbId, media]));
+    return (results || [])
+        .filter((result) => !shownTmdbIds.has(result.tmdb_id))
+        .map((result) => {
+            const media = owned.get(result.tmdb_id);
+            return media
+                ? { source: 'library', media, title: media.title, year: media.year, poster: media.poster }
+                : { source: 'tmdb', ...result };
+        });
+}
+
 // Shareable address of a fiche: /film/<id> or /serie/<id>.
 export function mediaPath(media) {
     if (!media?.id) return undefined;

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { enRouteBadge, filterAndSortMovies, libraryPlacement, normalizeSearchText, searchLibrary, searchScore } from './library.js';
+import {
+    DOCUMENTARY_GENRE_ID, collectionOf, documentaryResults, enRouteBadge, filterAndSortMovies, inCollection,
+    isDocumentary, libraryPlacement, normalizeSearchText, sameShelf, searchLibrary, searchScore, tmdbSearchEntries,
+} from './library.js';
 
 const film = (title, director = '', extra = {}) => ({
     title, director, genre: [], supports: [], status: 'À regarder', cast: [], ...extra,
@@ -90,4 +93,41 @@ test('badge: live download states', () => {
     assert.equal(enRouteBadge(null, { state: 'searching' }, NOW).label, 'Recherche');
     assert.equal(enRouteBadge(null, { state: 'error' }, NOW).label, 'Erreur');
     assert.equal(enRouteBadge(null, { state: 'imported' }, NOW).label, 'Bientôt prêt');
+});
+
+const doc = { id: 'd', type: 'Film', genre: ['Documentaire'], tmdbId: 7, title: 'D' };
+const docSerie = { id: 's', type: 'Série', categories: ['documentaire'] };
+const fiction = { id: 'f', type: 'Film', genre: ['Drame'] };
+
+test('a documentary is recognised from its genres, even typed by hand', () => {
+    assert.equal(isDocumentary({ type: 'Film' }), false);
+    assert.equal(isDocumentary(docSerie), true);
+    assert.deepEqual([doc, docSerie, fiction].map(collectionOf), ['Documentaires', 'Documentaires', 'Films']);
+});
+
+test('documentaries leave Films and Séries and can be split by format', () => {
+    assert.equal(inCollection(doc, 'Films'), false);
+    assert.equal(inCollection(docSerie, 'Séries'), false);
+    assert.equal(inCollection(fiction, 'Films'), true);
+    assert.equal(inCollection(doc, 'Documentaires'), true);
+    assert.equal(inCollection(doc, 'Documentaires', 'single'), true);
+    assert.equal(inCollection(docSerie, 'Documentaires', 'single'), false);
+    assert.equal(inCollection(docSerie, 'Documentaires', 'series'), true);
+});
+
+test('fiche links only count titles from the same shelf', () => {
+    assert.equal(sameShelf(doc, fiction), false);
+    assert.equal(sameShelf(doc, docSerie), false);
+    assert.equal(sameShelf(doc, { ...doc, id: 'd2' }), true);
+});
+
+test('TMDB results can be limited to documentaries', () => {
+    assert.equal(DOCUMENTARY_GENRE_ID, 99);
+    assert.deepEqual(documentaryResults([{ genre_ids: [99] }, { genre_ids: [18] }, {}]), [{ genre_ids: [99] }]);
+});
+
+test('an owned film found through TMDB is shown as owned', () => {
+    const entries = tmdbSearchEntries([{ tmdb_id: 7 }, { tmdb_id: 8 }, { tmdb_id: 9 }], new Set([9]), [doc]);
+    assert.deepEqual(entries.map((entry) => entry.source), ['library', 'tmdb']);
+    assert.equal(entries[0].media, doc);
 });
