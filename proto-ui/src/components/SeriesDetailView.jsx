@@ -9,6 +9,13 @@ import {
 
 const ACCENT = '#635bff';
 
+function SeriesPoster({src, title, className = ''}) {
+    const [failed, setFailed] = useState(false);
+    useEffect(() => setFailed(false), [src]);
+    if (failed || !src) return <div role="img" aria-label={`Affiche indisponible pour ${title}`} className={`flex items-center justify-center bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 text-white/70 ${className}`}><Icon name="film" className="h-7 w-7 opacity-60" /></div>;
+    return <img src={src} alt="" onError={() => setFailed(true)} className={className} />;
+}
+
 /**
  * Series fiche, streaming-app style: hero + one main action, progress stats,
  * a season picker and rich episode rows, then an « À propos » section.
@@ -18,9 +25,11 @@ export default function SeriesDetailView({
     series, url, episodes, view, loading, isDarkMode, isAdmin, mediaAction,
     onClose, onPlayEpisode, onToggleEpisode, onSetSeasonWatched, onStatusChange,
     onShare, onToggleWatchlist, onAcquire, onRefresh, refreshing, onUseOriginalTitle,
-    rentalPanel, seasonRentals = [], onRequestParts,
+    rentalPanel, seasonRentals = [], onRequestParts, loadError, onRetry,
+    canExploreGenre, onExploreGenre, canExploreCreator, onExploreCreator,
 }) {
     const [backdropFailed, setBackdropFailed] = useState(false);
+    useEffect(() => setBackdropFailed(false), [series.id, series.backdrop]);
     const [menuOpen, setMenuOpen] = useState(false);
     const [expanded, setExpanded] = useState({});
     const [busySeason, setBusySeason] = useState(null);
@@ -91,10 +100,12 @@ export default function SeriesDetailView({
 
     /** Send a request once; `key` marks what this fiche shows as « demandé ». */
     const request = async (key, payload, label) => {
-        if (!onRequestParts || sending) return;
+        if (!onRequestParts || sending) return false;
         setSending(key);
         try {
-            if (await onRequestParts(payload, label)) setRequested((current) => ({...current, [key]: true}));
+            const accepted = Boolean(await onRequestParts(payload, label));
+            if (accepted) setRequested((current) => ({...current, [key]: true}));
+            return accepted;
         } finally {
             setSending(null);
         }
@@ -108,7 +119,8 @@ export default function SeriesDetailView({
     const requestPicked = async () => {
         const numbers = [...pickedSeasons].sort((a, b) => a - b);
         if (!numbers.length) return;
-        await request(`s${numbers.join('-')}`, {seasons: numbers}, numbers.length > 1 ? `Saisons ${numbers.join(', ')}` : `Saison ${numbers[0]}`);
+        const accepted = await request(`s${numbers.join('-')}`, {seasons: numbers}, numbers.length > 1 ? `Saisons ${numbers.join(', ')}` : `Saison ${numbers[0]}`);
+        if (!accepted) return;
         setRequested((current) => Object.fromEntries([...Object.entries(current), ...numbers.map((number) => [`s${number}`, true])]));
         setPickerOpen(false);
         setPickedSeasons([]);
@@ -151,13 +163,13 @@ export default function SeriesDetailView({
             onClick={(event) => event.stopPropagation()}
         >
             {/* Hero */}
-            <div className="relative aspect-[16/9] max-h-[540px] w-full shrink-0 overflow-hidden bg-slate-950">
+            <div className="relative aspect-[16/10] max-h-[540px] w-full shrink-0 overflow-hidden bg-slate-950 sm:aspect-[16/7]">
                 {series.hasBackdrop && !backdropFailed ? (
                     <img src={series.backdrop} alt="" onError={() => setBackdropFailed(true)} className="h-full w-full object-cover" />
                 ) : (
                     <div className="relative h-full w-full overflow-hidden bg-gradient-to-br from-[#1a1c29] via-[#0d101d] to-[#04060c]">
-                        <img src={series.poster} alt="" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl" />
-                        <img src={series.poster} alt="" className="absolute right-6 top-6 hidden h-[62%] rounded-lg border border-white/20 object-cover shadow-2xl sm:block md:right-10" />
+                        <SeriesPoster src={series.poster} title={series.title} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl" />
+                        <SeriesPoster src={series.poster} title={series.title} className="absolute right-6 top-6 hidden h-[62%] aspect-[2/3] rounded-lg border border-white/20 object-cover shadow-2xl sm:block md:right-10" />
                     </div>
                 )}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />
@@ -174,9 +186,11 @@ export default function SeriesDetailView({
                     </p>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                         <div ref={downloadRef} className="relative">
-                            <button type="button" onClick={primary.onClick} disabled={primary.disabled || Boolean(sending)} aria-haspopup={primary.icon === 'download' ? 'menu' : undefined} aria-expanded={primary.icon === 'download' ? downloadOpen : undefined} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-black shadow-lg transition hover:bg-white/90 disabled:cursor-not-allowed disabled:bg-white/60">
-                                {primary.icon && <Icon name={primary.icon} filled={primary.icon === 'play'} className="h-4 w-4" />}{primary.label}{primary.icon === 'download' && <span aria-hidden="true" className="text-xs opacity-60">▾</span>}
-                            </button>
+                            {primary.disabled
+                                ? <span role="status" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-black/55 px-4 text-sm font-semibold text-white/90 backdrop-blur">{primary.label}</span>
+                                : <button type="button" onClick={primary.onClick} disabled={Boolean(sending)} aria-haspopup={primary.icon === 'download' ? 'menu' : undefined} aria-expanded={primary.icon === 'download' ? downloadOpen : undefined} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-black shadow-lg transition hover:bg-white/90 disabled:cursor-not-allowed disabled:bg-white/60">
+                                    {primary.icon && <Icon name={primary.icon} filled={primary.icon === 'play'} className="h-4 w-4" />}{primary.label}{primary.icon === 'download' && <span aria-hidden="true" className="text-xs opacity-60">▾</span>}
+                                </button>}
                             {downloadOpen && <div role="menu" className={`absolute bottom-12 left-0 z-20 w-72 overflow-hidden rounded-xl border py-1 text-sm shadow-2xl ${isDarkMode ? 'border-white/10 bg-[#141414] text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
                                 {!mediaAction.canPlay && <MenuItem onClick={() => { setDownloadOpen(false); onAcquire(); }}>Toute la série</MenuItem>}
                                 {season && !isSeasonComplete(season) && <MenuItem onClick={() => { setDownloadOpen(false); requestSeason(season.season_number); }}>{season.name} (saison complète)</MenuItem>}
@@ -205,15 +219,11 @@ export default function SeriesDetailView({
                             </div>}
                         </div>
                     </div>
+                    {!mediaAction.canPlay && !mediaAction.disabled && !isAdmin && season && <p className="mt-2 text-xs text-white/70">La location porte sur une saison complète.</p>}
                 </div>
             </div>
 
             <div className="space-y-5 p-4 md:p-6">
-                {/* Availability notice when the series cannot be played */}
-                {!mediaAction.canPlay && !mediaAction.checking && <div className={`rounded-xl border p-4 text-sm ${card}`}>
-                    <p className="font-semibold">Cette série n’est pas encore sur le serveur</p>
-                    <p className={`mt-1 text-xs ${muted}`}>{isAdmin ? 'Lance une demande de téléchargement depuis le bouton principal.' : 'Demande-la à l’administrateur.'}</p>
-                </div>}
                 {rentalPanel}
 
                 {/* Stats */}
@@ -251,11 +261,15 @@ export default function SeriesDetailView({
                     {loading && !episodes.length && <div className="space-y-3" aria-busy="true">
                         {[0, 1, 2].map((index) => <div key={index} className={`h-24 animate-pulse rounded-xl border ${card}`} />)}
                     </div>}
-                    {!loading && !episodes.length && <div className={`rounded-xl border p-6 text-center text-sm ${card}`}>
-                        <p>La liste des épisodes n’a pas pu être chargée depuis TMDB.</p>
+                    {!loading && loadError && <div role="alert" className={`rounded-xl border p-6 text-center text-sm ${card}`}>
+                        <p>{loadError}</p>
+                        <button type="button" onClick={onRetry} className="mt-3 rounded-lg px-3 py-2 text-xs font-semibold text-white" style={{background: ACCENT}}>Réessayer</button>
+                    </div>}
+                    {!loading && !loadError && !episodes.length && <div className={`rounded-xl border p-6 text-center text-sm ${card}`}>
+                        <p>{view ? 'Aucun épisode répertorié pour le moment.' : 'Les épisodes n’ont pas encore été chargés.'}</p>
                         {isAdmin && <button type="button" onClick={onRefresh} disabled={refreshing} className="mt-3 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50" style={{background: ACCENT}}>{refreshing ? 'Actualisation…' : 'Actualiser depuis TMDB'}</button>}
                     </div>}
-                    {season && <>
+                    {!loadError && season && <>
                         <div className="mb-3 flex flex-wrap items-center gap-3">
                             {seasons.length > 1 ? (
                                 <label className="relative">
@@ -337,8 +351,16 @@ export default function SeriesDetailView({
                     <h3 className="text-xs font-mono uppercase tracking-widest opacity-75">À propos</h3>
                     <p className="mt-3 text-sm leading-6 opacity-85">{series.synopsis || 'Aucun synopsis disponible.'}</p>
                     <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
-                        {creator && <About label="Création" value={creator} muted={muted} />}
-                        {(series.genre || []).length > 0 && <About label="Genres" value={series.genre.join(' · ')} muted={muted} />}
+                        {(series.genre || []).length > 0 && <div>
+                            <dt className={`text-xs ${muted}`}>Genres</dt>
+                            <dd className="mt-1 flex flex-wrap gap-1.5">{series.genre.map((genre) => <button key={genre} type="button" disabled={!canExploreGenre?.(genre)} onClick={() => onExploreGenre?.(genre)} className={`rounded-full border px-2.5 py-1 text-xs ${canExploreGenre?.(genre) ? 'border-[#635bff]/40 text-[#635bff] hover:bg-[#635bff]/10' : isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'} disabled:cursor-default disabled:opacity-80`}>{genre}</button>)}</dd>
+                        </div>}
+                        {creator && <div>
+                            <dt className={`text-xs ${muted}`}>Création</dt>
+                            <dd className="mt-0.5">{canExploreCreator?.(creator)
+                                ? <button type="button" onClick={() => onExploreCreator?.(creator)} className="text-left text-[#635bff] underline decoration-[#635bff]/30 underline-offset-2 hover:decoration-[#635bff]">{creator}</button>
+                                : creator}</dd>
+                        </div>}
                         {cast.length > 0 && <About label="Distribution" value={cast.join(' · ')} muted={muted} wide />}
                         {series.originalTitle && series.originalTitle !== series.title && <About label="Titre original" value={series.originalTitle} muted={muted} />}
                         {statusLabel && <About label="Diffusion" value={statusLabel} muted={muted} />}

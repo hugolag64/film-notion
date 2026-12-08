@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import AccountPanel from './AccountPanel';
 import AdminCenter from './components/AdminCenter';
 import Icon from './components/Icon';
@@ -13,7 +13,7 @@ import ListsView from './components/ListsView';
 import SeenDialog from './components/SeenDialog';
 import useLayer from './useLayer';
 import { useAuth } from './auth-context';
-import { fetchPlaybackHealth, fetchMedias, updateMedia, deleteMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, fetchMediaServerActivity, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
+import { fetchPlaybackHealth, fetchMedias, updateMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, fetchMediaServerActivity, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
 import { enRouteBadge, filterAndSortMovies, filterOptions, isLibraryMedia, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, searchLibrary } from './library';
 
 // Read once, before anything changes the address bar.
@@ -55,6 +55,35 @@ const StarIcon = ({ fillRatio = 0, size = 20, isDarkMode = false }) => {
         </svg>
     );
 };
+
+function PosterImage({src, title, className = ''}) {
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => setFailed(false), [src]);
+
+    if (failed || !src) {
+        return (
+            <div
+                role="img"
+                aria-label={`Affiche indisponible pour ${title}`}
+                className={`flex items-center justify-center bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 text-white/70 ${className}`}
+            >
+                <Icon name="film" className="h-7 w-7 opacity-60" />
+            </div>
+        );
+    }
+
+    return (
+        <img
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(true)}
+            className={className}
+        />
+    );
+}
 
 // Fallback initial data if API is offline
 const INITIAL_MOVIES = [];
@@ -195,8 +224,14 @@ export default function BackstagePrototype() {
     const [collection, setCollection] = useState('Films');
     const [catalogueLoading, setLoading] = useState(true);
     const [catalogueError, setError] = useState(null);
-    const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'watched' | 'unwatched' | 'watchlist' | 'favorite'
+    const [activeFilter, setActiveFilter] = useState('all');
+    const [libraryFiltersOpen, setLibraryFiltersOpen] = useState(false);
+    const [showEnRoute, setShowEnRoute] = useState(false);
+    const libraryFiltersButton = useRef(null);
+    const pendingLibraryFocus = useRef(false);
     const [selectedMovie, setSelectedMovie] = useState(null);
+    const [filmBackdropFailed, setFilmBackdropFailed] = useState(false);
+    useEffect(() => setFilmBackdropFailed(false), [selectedMovie?.id, selectedMovie?.backdrop]);
     const [tmdbRating, setTMDBRating] = useState({mediaId: null, loading: false, rating: null});
     const libraryScrollTop = useRef(0);
     // A shared link (/film/<id>, /serie/<id>) opens that fiche once the library is loaded.
@@ -210,6 +245,7 @@ export default function BackstagePrototype() {
     const [, setSeriesProgress] = useState(null);
     const [seriesView, setSeriesView] = useState(null);
     const [seriesLoading, setSeriesLoading] = useState(false);
+    const [seriesLoadError, setSeriesLoadError] = useState('');
     const [seriesRefreshing, setSeriesRefreshing] = useState(false);
     const seriesViewTimer = useRef(null);
     const seriesRequestId = useRef(0);
@@ -260,6 +296,7 @@ export default function BackstagePrototype() {
     const [acquisitionForm, setAcquisitionForm] = useState({ quality_profile_id: '', language_profile_id: '', root_folder: '', monitor: 'all' });
     const [isDarkMode, setIsDarkMode] = useState(false); // Theme toggle state
     const [showAccountPanel, setShowAccountPanel] = useState(false);
+    const [chatOpenSignal, setChatOpenSignal] = useState(0);
     const [showAdminCenter, setShowAdminCenter] = useState(false);
     const [playbackHealth, setPlaybackHealth] = useState('unknown');
     const [showRecommendationFlow, setShowRecommendationFlow] = useState(false);
@@ -673,29 +710,6 @@ export default function BackstagePrototype() {
         }
     };
 
-    const handleDeleteMovie = async (movie) => {
-        if (!movie?.id) return;
-        if (!window.confirm(`Supprimer « ${movie.title} » de la bibliothèque ?\n\nLa fiche, les notes et l’historique de visionnage associés seront effacés.`)) return;
-        const availability = availabilityByMedia[movie.id];
-        const hasServerFiles = availability?.provider === 'radarr' && availability?.arr_id;
-        const deleteFiles = Boolean(hasServerFiles) && window.confirm(`Supprimer aussi les fichiers de « ${movie.title} » sur le serveur (Radarr) ?\n\nOK : supprimer les fichiers (irréversible)\nAnnuler : garder les fichiers sur le disque`);
-        try {
-            setLoading(true);
-            await deleteMedia(movie.id, { deleteFiles });
-            setMovies((current) => current.filter((item) => item.id !== movie.id));
-            setAvailabilityByMedia((current) => {
-                const { [movie.id]: _removed, ...rest } = current;
-                return rest;
-            });
-            closeMovie();
-            showToast(`« ${movie.title} » a été supprimé${deleteFiles ? ', fichiers compris' : ''}.`, 'success');
-        } catch (err) {
-            showToast(err.message || 'Suppression impossible.', 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const replaceCanonicalMedia = (rawMedia) => {
         const mapped = mapMediaToMovie(rawMedia);
         if (!mapped) return null;
@@ -773,9 +787,12 @@ export default function BackstagePrototype() {
         }
     };
 
+    const refreshLibraryStateRef = useRef(refreshLibraryState);
+    refreshLibraryStateRef.current = refreshLibraryState;
+
     useEffect(() => {
         if (!user?.id) return undefined;
-        const refresh = (sync = false) => refreshLibraryState({sync}).catch((error) => {
+        const refresh = (sync = false) => refreshLibraryStateRef.current({sync}).catch((error) => {
             console.error('Erreur de rafraîchissement du catalogue:', error);
         });
         refresh(user.role === 'admin');
@@ -896,7 +913,8 @@ export default function BackstagePrototype() {
         if (result.source === 'library') {
             setCollection(result.media.type === 'Série' ? 'Séries' : 'Films');
             setActiveView('library');
-            openMovie(result.media);
+            if (result.media.type === 'Série') openSeries(result.media);
+            else openMovie(result.media);
             return;
         }
         if (isAdmin) {
@@ -943,23 +961,23 @@ export default function BackstagePrototype() {
     };
 
 
-    const collectionMedias = movies.filter((movie) => (
+    const collectionMedias = useMemo(() => movies.filter((movie) => (
         movie.type === (collection === 'Séries' ? 'Série' : 'Film')
         && isLibraryMedia(movie, libraryStates)
-    ));
-    const topGenres = Object.entries(collectionMedias.reduce((counts, movie) => {
-        movie.genre.forEach((genre) => { counts[genre] = (counts[genre] || 0) + 1; });
-        return counts;
-    }, {})).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([genre]) => genre);
-    const filteredMovies = filterAndSortMovies(collectionMedias, { ...filters, query: searchQuery }, sort)
-        .filter(movie => activeFilter === 'all' || activeFilter === 'watched' ? activeFilter === 'all' || ['Terminé', 'Terminée'].includes(movie.status)
-            : activeFilter === 'unwatched' ? !['Terminé', 'Terminée'].includes(movie.status)
-                : activeFilter === 'watchlist' ? movie.isWatchlist : movie.isFavorite)
+    )), [movies, collection, libraryStates]);
+    const filteredMovies = useMemo(() => filterAndSortMovies(collectionMedias, { ...filters, query: searchQuery }, sort)
+        .filter((movie) => activeFilter === 'all'
+            || (activeFilter === 'watchlist' ? movie.isWatchlist : movie.isFavorite))
         .filter((movie) => !onlyAvailable || availableMediaIds.has(movie.id))
-        .filter((movie) => !onlyMine || isOpenRental(rentalsByMedia[movie.id]));
-    // Films only: what the server tracks but cannot play yet sits in the « En route » row.
+        .filter((movie) => !onlyMine || isOpenRental(rentalsByMedia[movie.id])),
+    [collectionMedias, filters, searchQuery, sort, activeFilter, availableMediaIds, onlyMine, onlyAvailable, rentalsByMedia]);
+    // Keep titles that are not ready in their own, optional row.
     const enRouteMovies = collection === 'Films' ? filteredMovies.filter((movie) => libraryPlacement(movie.id, libraryStates) === 'enRoute') : [];
-    const gridMovies = enRouteMovies.length ? filteredMovies.filter((movie) => libraryPlacement(movie.id, libraryStates) === 'grid') : filteredMovies;
+    const gridMovies = collection === 'Films'
+        ? filteredMovies.filter((movie) => libraryPlacement(movie.id, libraryStates) === 'grid')
+        : filteredMovies;
+    const libraryFilterCount = Object.values(filters).filter(Boolean).length
+        + Number(Boolean(searchQuery.trim())) + Number(activeFilter !== 'all') + Number(onlyAvailable) + Number(onlyMine);
     // Progressive rendering: 48 posters at a time instead of the whole catalogue.
     // The window resets whenever the collection, filters, sort or search change.
     const libraryKey = JSON.stringify([collection, filters, sort, searchQuery, activeFilter, onlyAvailable, onlyMine]);
@@ -980,13 +998,8 @@ export default function BackstagePrototype() {
             try {
                 const results = collection === 'Séries' ? [] : await searchTMDB(query);
                 if (requestId === headerSearchRequest.current) {
-                    const allLibraryMatches = searchLibrary(movies, query);
-                    // The button opens one tab, so it counts what that tab will show.
-                    const films = allLibraryMatches.filter((media) => media.type !== 'Série').length;
-                    const series = allLibraryMatches.length - films;
-                    setHeaderSearchTotal(films >= series
-                        ? {count: films, total: allLibraryMatches.length, collection: 'Films'}
-                        : {count: series, total: allLibraryMatches.length, collection: 'Séries'});
+                    const allLibraryMatches = searchLibrary(filteredMovies, query);
+                    setHeaderSearchTotal({count: allLibraryMatches.length, total: allLibraryMatches.length, collection});
                     const libraryMatches = allLibraryMatches
                         .slice(0, 5)
                         .map((media) => ({source: 'library', media, title: media.title, year: media.year, poster: media.poster}));
@@ -999,9 +1012,8 @@ export default function BackstagePrototype() {
             } catch {
                 if (requestId === headerSearchRequest.current) {
                     // TMDB down: library results still deserve to be shown.
-                    const allLibraryMatches = searchLibrary(movies, query);
-                    const films = allLibraryMatches.filter((media) => media.type !== 'Série').length;
-                    setHeaderSearchTotal({count: films, total: allLibraryMatches.length, collection: 'Films'});
+                    const allLibraryMatches = searchLibrary(filteredMovies, query);
+                    setHeaderSearchTotal({count: allLibraryMatches.length, total: allLibraryMatches.length, collection});
                     setHeaderSearchResults(allLibraryMatches.slice(0, 5)
                         .map((media) => ({source: 'library', media, title: media.title, year: media.year, poster: media.poster})));
                 }
@@ -1010,7 +1022,7 @@ export default function BackstagePrototype() {
             }
         }, 300);
         return () => window.clearTimeout(timer);
-    }, [searchQuery, movies, collection]);
+    }, [searchQuery, filteredMovies, collection]);
 
     // Toggle Favorite
     const toggleFavorite = async (id, e) => {
@@ -1284,7 +1296,42 @@ export default function BackstagePrototype() {
         setActiveFilter('all');
         setFilters({ genre: '', director: '', status: '', support: '' });
         setSearchQuery('');
+        setOnlyAvailable(false);
+        setOnlyMine(false);
+        setShowEnRoute(false);
+        setLibraryFiltersOpen(false);
     };
+
+    const resetLibraryFilters = () => {
+        setActiveFilter('all');
+        setFilters({ genre: '', director: '', status: '', support: '' });
+        setSearchQuery('');
+        setOnlyAvailable(false);
+        setOnlyMine(false);
+        setHeaderSearchOpen(false);
+    };
+
+    const exploreLibrary = (mediaCollection, key, value) => {
+        pendingLibraryFocus.current = true;
+        setActiveView('library');
+        setCollection(mediaCollection);
+        setActiveFilter('all');
+        setFilters({genre: '', director: '', status: '', support: '', [key]: value});
+        setSearchQuery('');
+        setOnlyAvailable(false);
+        setOnlyMine(false);
+        setShowEnRoute(false);
+        setLibraryFiltersOpen(true);
+        closeMovie();
+        closeSeries();
+    };
+
+    useEffect(() => {
+        if (pendingLibraryFocus.current && activeView === 'library') {
+            libraryFiltersButton.current?.focus();
+            pendingLibraryFocus.current = false;
+        }
+    }, [activeView, collection, selectedMovie, selectedSeries, libraryFiltersOpen]);
 
     const openSeries = async (series) => {
         const requestId = ++seriesRequestId.current;
@@ -1303,6 +1350,7 @@ export default function BackstagePrototype() {
         setSeriesEpisodes([]);
         setSeriesProgress(null);
         setSeriesView(null);
+        setSeriesLoadError('');
         setSeriesLoading(true);
         try {
             const details = await fetchSeriesEpisodes(series.id);
@@ -1310,6 +1358,7 @@ export default function BackstagePrototype() {
             applySeriesDetails(details);
         } catch (error) {
             console.error('Impossible de charger les épisodes de la série:', error);
+            if (requestId === seriesRequestId.current) setSeriesLoadError('Les épisodes n’ont pas pu être chargés.');
         } finally {
             if (requestId === seriesRequestId.current) setSeriesLoading(false);
         }
@@ -1317,6 +1366,7 @@ export default function BackstagePrototype() {
 
     const applySeriesDetails = (details, {keepEpisodes = false} = {}) => {
         if (!keepEpisodes) setSeriesEpisodes(details.episodes || []);
+        setSeriesLoadError('');
         setSeriesProgress(details.progress);
         setSeriesView({
             seasons: details.seasons || [], stats: details.stats || null, info: details.info || null,
@@ -1627,7 +1677,7 @@ export default function BackstagePrototype() {
             </nav>
 
             {showAccountPanel &&<AccountPanel isDarkMode={isDarkMode} onClose={() => setShowAccountPanel(false)} />}
-            <ChatDock isDarkMode={isDarkMode} onOpenFilm={openTMDBPreview} />
+            <ChatDock isDarkMode={isDarkMode} onOpenFilm={openTMDBPreview} openSignal={chatOpenSignal} hideFabOnMobile={activeView === 'library'} />
             {seenDialogMovie && <SeenDialog movie={seenDialogMovie} isDarkMode={isDarkMode} onSave={saveLibrarySeen} onClose={() => setSeenDialogMovie(null)} />}
             {showAdminCenter && user?.role === 'admin' && <AdminCenter isDarkMode={isDarkMode} onClose={() => setShowAdminCenter(false)} onMediaChanged={refreshLibraryState} />}
             {showRecommendationFlow && <RecommendationFlow isDarkMode={isDarkMode} onClose={() => setShowRecommendationFlow(false)} onPlay={openJellyfinPlayer} />}
@@ -1647,115 +1697,7 @@ export default function BackstagePrototype() {
 
                 {/* Main App Layout */}
                 <div className="flex-1 max-w-[1536px] w-full mx-auto flex p-6 gap-8">
-                {activeView === 'library' && <aside className="hidden">
-                    {/* Filter Card */}
-                    <div className={`rounded-2xl p-4 flex flex-col gap-4 transition-colors duration-300 border ${isDarkMode
-                        ? 'bg-[#0a0a0a]/90 backdrop-blur-md border-white/10 shadow-2xl'
-                        : 'bg-white border-[#e3e8ee] shadow-sm'
-                        }`}>
-                        <div className="flex items-center justify-between px-2 pt-1">
-                            <span className={`text-xs font-mono uppercase tracking-widest font-bold ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
-                                }`}>
-                                NAVIGATION
-                            </span>
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                        </div>
 
-                        <nav className="space-y-1.5">
-                            {[
-                                { id: 'all', label: collection === 'Séries' ? 'Toutes les séries' : 'Tous les films', icon: 'film', count: collectionMedias.length },
-                                { id: 'watched', label: collection === 'Séries' ? 'Séries terminées' : 'Films vus', icon: 'eye', count: collectionMedias.filter(m => ['Terminé', 'Terminée'].includes(m.status)).length },
-                                { id: 'watchlist', label: 'Watchlist', icon: 'pin', count: collectionMedias.filter(m => m.isWatchlist).length },
-                                { id: 'unwatched', label: collection === 'Séries' ? 'Séries à regarder' : 'À regarder', icon: 'bookmark', count: collectionMedias.filter(m => !['Terminé', 'Terminée'].includes(m.status)).length },
-                                { id: 'favorite', label: 'Favoris', icon: 'heart', count: collectionMedias.filter(m => m.isFavorite).length },
-                            ].map((item) => (
-                                <button
-                                    key={item.id}
-                                    onClick={() => setActiveFilter(item.id)}
-                                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer ${activeFilter === item.id
-                                        ? 'bg-[#635bff] text-white shadow-md font-semibold'
-                                        : isDarkMode
-                                            ? 'text-white/70 hover:text-white hover:bg-white/5 border border-transparent'
-                                            : 'text-[#425466] hover:text-[#0a2540] hover:bg-[#f6f9fc] border border-transparent'
-                                        }`}
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <Icon name={item.icon} />
-                                        <span>{item.label}</span>
-                                    </div>
-                                    <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-full ${activeFilter === item.id
-                                        ? 'bg-white/20 text-white'
-                                        : isDarkMode
-                                            ? 'bg-white/5 text-white/50 border border-white/10'
-                                            : 'bg-[#f6f9fc] text-[#425466] border border-[#e3e8ee]'
-                                        }`}>
-                                        {item.count}
-                                    </span>
-                                </button>
-                            ))}
-                        </nav>
-
-                        <button
-                            type="button"
-                            onClick={() => setShowRecommendationFlow(true)}
-                            className="group relative mt-1 w-full overflow-hidden rounded-xl bg-gradient-to-br from-[#635bff] via-[#705cf6] to-[#a855f7] px-4 py-3 text-left text-white shadow-lg shadow-[#635bff]/25 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-[#635bff]/35"
-                            title="Choisir un film en quelques questions"
-                        >
-                            <span className="absolute -right-5 -top-7 h-20 w-20 rounded-full bg-white/20 blur-xl transition-transform duration-300 group-hover:scale-125" />
-                            <span className="relative flex items-center justify-between gap-2">
-                                <span>
-                                    <span className="block text-xs font-mono uppercase tracking-widest text-white/70">Sélection personnalisée</span>
-                                    <span className="mt-1 block text-sm font-semibold"><Icon name="sparkle" className="mr-1 h-4 w-4 align-[-2px]" />Choisir un film</span>
-                                </span>
-                                <span className="text-lg transition-transform duration-200 group-hover:translate-x-0.5">→</span>
-                            </span>
-                        </button>
-                    </div>
-
-                    {/* Genres Card */}
-                    <div className={`rounded-2xl p-4 flex flex-col gap-3 transition-colors duration-300 border ${isDarkMode
-                        ? 'bg-[#0a0a0a]/90 backdrop-blur-md border-white/10 shadow-xl'
-                        : 'bg-white border-[#e3e8ee] shadow-sm'
-                        }`}>
-                        <span className={`text-xs font-mono uppercase tracking-widest font-bold px-2 ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
-                            }`}>
-                            GENRES
-                        </span>
-                        <div className="flex flex-wrap gap-1.5 px-1">
-                            {topGenres.map((genre) => (
-                                <button
-                                    type="button"
-                                    key={genre}
-                                    aria-pressed={filters.genre === genre}
-                                    onClick={() => setFilters((prev) => ({ ...prev, genre: prev.genre === genre ? '' : genre }))}
-                                    className={`text-xs font-mono px-3 py-1 rounded-full cursor-pointer transition-all duration-200 border ${filters.genre === genre ? '!border-[#635bff] !bg-[#635bff] !text-white ' : ''}${isDarkMode
-                                        ? 'bg-white/5 hover:bg-[#635bff]/20 hover:border-[#635bff]/40 border-white/10 text-white/80'
-                                        : 'bg-[#f6f9fc] hover:bg-[#635bff]/10 hover:border-[#635bff]/40 border-[#e3e8ee] text-[#0a2540]'
-                                        }`}
-                                >
-                                    #{genre}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Quick Stats Box */}
-                    <div className={`mt-auto border rounded-2xl p-4 relative overflow-hidden shadow-lg ${isDarkMode
-                        ? 'bg-gradient-to-br from-slate-900 to-black border-white/10 text-white'
-                        : 'bg-gradient-to-br from-[#0a2540] to-[#1a365d] border-[#0a2540] text-white'
-                        }`}>
-                        <div className="absolute top-0 right-0 w-24 h-24 bg-[#635bff]/20 rounded-full blur-2xl pointer-events-none" />
-                        <div className="text-xs font-mono uppercase text-[#635bff] tracking-widest font-bold mb-1">
-                            ★ INSIGHTS COLLECTION
-                        </div>
-                        <div className="text-2xl font-serif text-white font-bold">
-                            {movies.filter(m => m.rating === 5).length} / {movies.length}
-                        </div>
-                        <p className="text-xs text-white/70 mt-1">
-                            Chefs-d'œuvre notés 5 étoiles dans ta bibliothèque.
-                        </p>
-                    </div>
-                </aside>}
 
                 {/* Main Content Area */}
                 <main id="contenu" tabIndex={-1} key={collection} className="series-portal flex-1 min-w-0 outline-none">
@@ -1806,53 +1748,56 @@ export default function BackstagePrototype() {
                         onOpenLibrary={() => setActiveView('library')}
                         onOpenRecommendations={() => setShowRecommendationFlow(true)}
                     /> : <>
-                    {collection === 'Séries' && !isAdmin && (
-                        <div role="note" className={`mb-5 rounded-xl border px-4 py-3 text-sm ${isDarkMode ? 'border-[#635bff]/30 bg-[#635bff]/10 text-white/85' : 'border-[#635bff]/25 bg-[#635bff]/5 text-[#0a2540]'}`}>
-                            <strong className="font-semibold">Envie d’une saison ?</strong>{' '}
-                            Ouvre une série pour louer une saison, ou demande-la à l’administrateur.
-                        </div>
-                    )}
                     {/* Header Section */}
-                    <div className={`flex items-end justify-between mb-6 pb-4 border-b ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'
-                        }`}>
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                         <div>
-                            <span className="text-xs font-mono uppercase tracking-widest text-[#635bff] font-bold">
-                                ★ CATALOGUE SÉLECTIONNÉ
-                            </span>
-                            <h1 className={`text-3xl font-serif font-bold tracking-tight mt-1 ${isDarkMode ? 'text-white' : 'text-[#0a2540]'
-                                }`}>
-                                {collection === 'Séries' && (activeFilter === 'all' ? 'Toutes les séries' : activeFilter === 'watched' ? 'Séries terminées' : activeFilter === 'unwatched' ? 'Séries à regarder' : activeFilter === 'watchlist' ? 'Watchlist' : 'Favoris')}
-                                {collection === 'Films' && <>
-                                {activeFilter === 'all' && 'Tous les Films'}
-                                {activeFilter === 'watched' && 'Films Vus'}
-                                {activeFilter === 'unwatched' && 'À regarder'}
-                                {activeFilter === 'watchlist' && 'Watchlist'}
-                                {activeFilter === 'favorite' && 'Favoris'}
-                                </>}
-                            </h1>
+                            <h1 className={`text-3xl font-serif font-bold tracking-tight ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>{collection}</h1>
+                            <p className={`mt-1 text-sm ${isDarkMode ? 'text-white/55' : 'text-[#425466]'}`}>
+                                {filteredMovies.length} titre{filteredMovies.length > 1 ? 's' : ''}
+                            </p>
                         </div>
-                        <div className="flex flex-col items-end gap-2">
-                            {collection === 'Films' && <button type="button" onClick={() => setShowRecommendationFlow(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-gradient-to-br from-[#635bff] to-[#a855f7] px-4 py-2 text-sm font-semibold text-white shadow-md shadow-[#635bff]/25 transition hover:-translate-y-0.5" title="Choisir un film en quelques questions"><Icon name="sparkle" />Choisir un film</button>}
-                            <div className={`text-xs font-mono ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
-                                }`}>
-                                {gridMovies.length} Titre{gridMovies.length > 1 ? 's' : ''} affiché{gridMovies.length > 1 ? 's' : ''}
-                            </div>
+                        <div className="flex items-center gap-2">
+                            <button type="button" onClick={() => setChatOpenSignal((signal) => signal + 1)} className={`flex h-11 w-11 items-center justify-center rounded-lg border lg:hidden ${isDarkMode ? 'border-white/15 text-white/80' : 'border-[#e3e8ee] text-[#425466]'}`} aria-label="Ouvrir le salon"><Icon name="chat" className="h-5 w-5" /></button>
+                            {collection === 'Films' && <button type="button" onClick={() => setShowRecommendationFlow(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#635bff] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#5048e5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#635bff]" title="Choisir un film en quelques questions"><Icon name="sparkle" />Choisir un film</button>}
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2 mb-6">
-                        <select aria-label="Trier par" value={sort.key} onChange={e => setSort(prev => ({ ...prev, key: e.target.value }))} className="text-xs rounded border px-2 py-1.5"><option value="createdAt">Date d'ajout</option><option value="title">Titre</option><option value="year">Année</option><option value="rating">Note</option></select>
-                        <button onClick={() => setSort(prev => ({ ...prev, direction: prev.direction === 'asc' ? 'desc' : 'asc' }))} className="text-xs rounded border px-2 py-1.5">{sort.direction === 'asc' ? '↑ Croissant' : '↓ Décroissant'}</button>
-                    {[['genre', 'Genre', filterOptions(collectionMedias, 'genre')], ['director', collection === 'Séries' ? 'Créateur' : 'Réalisateur', filterOptions(collectionMedias, 'director')], ['status', 'Statut', collection === 'Séries' ? ['À regarder', 'En cours', 'Terminé', 'Terminée'] : ['À regarder', 'En cours']], ['support', 'Support', filterOptions(collectionMedias, 'supports')]].map(([key, label, options]) => <select key={key} aria-label={`Filtrer par ${label.toLowerCase()}`} value={filters[key]} onChange={e => setFilters(prev => ({ ...prev, [key]: e.target.value }))} className="text-xs rounded border px-2 py-1.5"><option value="">{label}</option>{options.map(option => <option key={option} value={option}>{option}</option>)}</select>)}
-                        <button type="button" onClick={() => setOnlyAvailable((value) => !value)} aria-pressed={onlyAvailable} className={`rounded border px-2 py-1.5 text-xs font-semibold transition ${onlyAvailable ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10'}`} title={collection === 'Séries' ? 'Séries présentes sur le serveur' : 'Films prêts à être lus sur le serveur'}>▶ Disponible maintenant</button>
-                        <button type="button" onClick={() => setOnlyMine((value) => !value)} aria-pressed={onlyMine} className={`rounded border px-2 py-1.5 text-xs font-semibold transition ${onlyMine ? 'border-[#635bff] bg-[#635bff] text-white' : 'border-[#635bff]/40 text-[#635bff] hover:bg-[#635bff]/10'}`} title="Les titres que tu as loués">Mes locations</button>
-                        <button onClick={() => { setFilters({ genre: '', director: '', status: '', support: '' }); setOnlyAvailable(false); setOnlyMine(false); }} className="text-xs text-[#635bff] px-2">Réinitialiser</button>
+                    <div className={`mb-3 flex flex-wrap items-center gap-2 border-b pb-3 ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`}>
+                        <select aria-label="Afficher" value={activeFilter} onChange={(event) => setActiveFilter(event.target.value)} className={`min-h-10 rounded-lg border px-3 text-sm ${isDarkMode ? 'border-white/15 bg-white/5 text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
+                            <option value="all">Toute la bibliothèque</option>
+                            <option value="watchlist">Watchlist</option>
+                            <option value="favorite">Favoris</option>
+                        </select>
+                        <button type="button" onClick={() => setOnlyAvailable((value) => !value)} aria-pressed={onlyAvailable} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition ${onlyAvailable ? 'border-emerald-500 bg-emerald-500 text-white' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>Disponibles</button>
+                        <button ref={libraryFiltersButton} data-library-filter-toggle="true" type="button" aria-expanded={libraryFiltersOpen} onClick={() => setLibraryFiltersOpen((open) => !open)} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#635bff] ${libraryFiltersOpen || libraryFilterCount ? 'border-[#635bff]/50 text-[#635bff]' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>
+                            Filtres{libraryFilterCount > 0 ? ` · ${libraryFilterCount}` : ''}
+                        </button>
+                        {collection === 'Films' && enRouteMovies.length > 0 && <button type="button" aria-pressed={showEnRoute} onClick={() => setShowEnRoute((visible) => !visible)} className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition ${showEnRoute ? 'border-[#635bff] bg-[#635bff] text-white' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>En route · {enRouteMovies.length}</button>}
+                        <div className="ml-auto flex items-center gap-2">
+                            <label htmlFor="library-sort" className={`text-sm ${isDarkMode ? 'text-white/55' : 'text-[#425466]'}`}>Trier</label>
+                            <select id="library-sort" aria-label="Trier par" value={sort.key} onChange={(event) => setSort((previous) => ({...previous, key: event.target.value}))} className={`min-h-10 rounded-lg border px-3 text-sm ${isDarkMode ? 'border-white/15 bg-white/5 text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
+                                <option value="createdAt">Date d’ajout</option><option value="title">Titre</option><option value="year">Année</option><option value="rating">Note</option>
+                            </select>
+                            <button type="button" aria-label={sort.direction === 'asc' ? 'Ordre croissant' : 'Ordre décroissant'} onClick={() => setSort((previous) => ({...previous, direction: previous.direction === 'asc' ? 'desc' : 'asc'}))} className={`flex h-10 w-10 items-center justify-center rounded-lg border text-sm ${isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] bg-white text-[#425466] hover:bg-[#f6f9fc]'}`}>{sort.direction === 'asc' ? '↑' : '↓'}</button>
+                        </div>
                     </div>
 
-                    <div className="category-rail mb-7" aria-label="Explorer par catégorie">
-                        <div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-[#635bff]">CATÉGORIES</p><h2 className={`mt-1 text-lg font-serif font-bold ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>Explorer par catégorie</h2></div><button type="button" onClick={() => setFilters((current) => ({...current, genre: ''}))} className="text-xs font-semibold text-[#635bff] hover:underline">Toutes</button></div>
-                        <div className="flex gap-2 overflow-x-auto pb-1">{ALL_GENRES.filter((genre) => collectionMedias.some((movie) => movie.genre.includes(genre))).map((genre) => { const count = collectionMedias.filter((movie) => movie.genre.includes(genre)).length; return <button type="button" key={genre} onClick={() => setFilters((current) => ({...current, genre}))} className={`shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition ${filters.genre === genre ? 'border-[#635bff] bg-[#635bff] text-white shadow-md' : isDarkMode ? 'border-white/10 bg-white/5 text-white/70 hover:border-[#635bff]/60' : 'border-[#e3e8ee] bg-white text-[#425466] hover:border-[#635bff]/60 hover:text-[#635bff]'}`}>{genre}<span className="ml-1.5 opacity-75">{count}</span></button>; })}</div>
-                    </div>
+                    {libraryFiltersOpen && <div className={`mb-3 rounded-xl border p-3 ${isDarkMode ? 'border-white/10 bg-white/[0.03]' : 'border-[#e3e8ee] bg-white'}`}>
+                        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                            {[
+                                ['genre', 'Genre', filterOptions(collectionMedias, 'genre')],
+                                ['director', collection === 'Séries' ? 'Créateur' : 'Réalisateur', filterOptions(collectionMedias, 'director')],
+                                ['status', 'Statut', filterOptions(collectionMedias, 'status')],
+                                ['support', 'Support', filterOptions(collectionMedias, 'supports')],
+                            ].map(([key, label, options]) => <select key={key} aria-label={`Filtrer par ${label.toLowerCase()}`} value={filters[key]} onChange={(event) => setFilters((previous) => ({...previous, [key]: event.target.value}))} className={`min-h-10 min-w-0 rounded-lg border px-2 text-sm ${isDarkMode ? 'border-white/15 bg-[#111318] text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}><option value="">{label}</option>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select>)}
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <button type="button" onClick={() => setOnlyMine((value) => !value)} aria-pressed={onlyMine} className={`min-h-10 rounded-lg border px-3 text-sm font-medium ${onlyMine ? 'border-[#635bff] bg-[#635bff] text-white' : isDarkMode ? 'border-white/15 text-white/75 hover:bg-white/10' : 'border-[#e3e8ee] text-[#425466] hover:bg-[#f6f9fc]'}`}>Mes locations</button>
+                            {libraryFilterCount > 0 && <button type="button" onClick={resetLibraryFilters} className="min-h-10 rounded-lg px-3 text-sm font-semibold text-[#635bff] hover:bg-[#635bff]/10">Effacer les filtres</button>}
+                        </div>
+                    </div>}
+
+                    {libraryFilterCount > 0 && <p className={`mb-4 text-xs ${isDarkMode ? 'text-white/55' : 'text-[#425466]'}`} aria-live="polite">Filtres actifs · {[filters.genre, filters.director, filters.status, filters.support, searchQuery.trim() ? `« ${searchQuery.trim()} »` : '', activeFilter === 'watchlist' ? 'Watchlist' : activeFilter === 'favorite' ? 'Favoris' : '', onlyAvailable ? 'Disponibles' : '', onlyMine ? 'Mes locations' : ''].filter(Boolean).join(' · ')}</p>}
 
                     {catalogueError && (
                         <div role="alert" className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-sm ${isDarkMode ? 'border-rose-400/30 bg-rose-500/10 text-rose-100' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
@@ -1861,9 +1806,9 @@ export default function BackstagePrototype() {
                         </div>
                     )}
 
-                    {libraryStatesError && !libraryStatesLoaded && (
+                    {libraryStatesError && (
                         <div role="alert" className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-sm ${isDarkMode ? 'border-rose-400/30 bg-rose-500/10 text-rose-100' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
-                            <span>La bibliothèque du serveur n'a pas pu être chargée.</span>
+                            <span>Les disponibilités du serveur n’ont pas pu être actualisées. Les derniers états chargés restent visibles.</span>
                             <button type="button" onClick={refreshAvailableMediaIds} className="rounded-lg bg-[#635bff] px-3 py-2 text-xs font-semibold text-white">Réessayer</button>
                         </div>
                     )}
@@ -1874,8 +1819,8 @@ export default function BackstagePrototype() {
                         </div>
                     )}
 
-                    {enRouteMovies.length > 0 && (
-                        <section aria-label="En route" className="mb-8">
+                    {showEnRoute && enRouteMovies.length > 0 && (
+                        <section aria-label="En route" className="mb-6">
                             <h2 className={`mb-3 text-lg font-serif font-bold ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>En route <span className="ml-1 text-xs font-mono opacity-60">{enRouteMovies.length}</span></h2>
                             <div className="flex gap-3 overflow-x-auto pb-2">
                                 {enRouteMovies.map((movie) => {
@@ -1883,7 +1828,7 @@ export default function BackstagePrototype() {
                                     return (
                                         <button type="button" key={movie.id} onClick={() => openMovie(movie)} className="group w-28 shrink-0 text-left">
                                             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-slate-900">
-                                                <img src={movie.poster} alt={movie.title} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                                                <PosterImage src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
                                                 <span className={`absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[8.5px] font-mono font-bold text-white shadow backdrop-blur-md ${BADGE_TONE_CLASSES[badge.tone]}`}>{badge.label}</span>
                                             </div>
                                             <p className={`mt-1.5 truncate text-xs font-semibold group-hover:text-[#635bff] ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>{movie.title}</p>
@@ -1891,86 +1836,61 @@ export default function BackstagePrototype() {
                                     );
                                 })}
                             </div>
-                            <h2 className={`mt-6 text-lg font-serif font-bold ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>Bibliothèque</h2>
                         </section>
                     )}
 
                     {/* 2/3 Poster Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
                         {visibleMovies.map((movie) => (
-                            <div
+                            <article
                                 key={movie.id}
-                                onClick={() => movie.type === 'Série' ? openSeries(movie) : openMovie(movie)}
-                                className={`group relative flex flex-col rounded-xl overflow-hidden border transition-all duration-300 cursor-pointer transform hover:-translate-y-1.5 ${isDarkMode
-                                    ? 'bg-[#0a0a0a] border-white/10 hover:border-[#635bff]/60 shadow-xl'
-                                    : 'bg-white border-[#e3e8ee] hover:border-[#635bff] hover:shadow-xl shadow-sm'
+                                className={`group relative overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-1 ${isDarkMode
+                                    ? 'border-white/10 bg-[#0a0a0a] hover:border-white/20'
+                                    : 'border-[#e3e8ee] bg-white hover:border-[#cbd3df] hover:shadow-lg'
                                     }`}
                             >
-                                {/* Poster Container (Aspect Ratio 2/3) */}
-                                <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-900">
-                                    <img
-                                        src={movie.poster}
-                                        alt={movie.title}
-                                        loading="lazy"
-                                        decoding="async"
-                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                                    />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent opacity-75 group-hover:opacity-30 transition-opacity" />
-
-                                    {/* Rental badge and favorite */}
-                                    <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-start gap-1 pointer-events-none">
-                                        <div className="flex w-full items-center gap-1 pointer-events-auto">
+                                <button
+                                    type="button"
+                                    onClick={() => movie.type === 'S\u00e9rie' ? openSeries(movie) : openMovie(movie)}
+                                    aria-label={`Ouvrir la fiche de ${movie.title}`}
+                                    className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#635bff]"
+                                >
+                                    <div className="relative aspect-[2/3] overflow-hidden bg-slate-950">
+                                        <PosterImage src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/20" />
+                                        <div className="absolute left-2 top-2 flex max-w-[calc(100%-3.5rem)] flex-wrap gap-1.5">
                                             {(() => {
                                                 const badge = rentalCardBadge(rentalsByMedia[movie.id]);
-                                                return badge && <span className={`text-[8.5px] font-mono font-bold px-1.5 py-0.5 rounded-md shadow backdrop-blur-md text-white ${BADGE_TONE_CLASSES[badge.tone]}`}>{badge.label}</span>;
+                                                return badge && <span className={`rounded-md px-2 py-1 text-[10px] font-semibold text-white shadow ${BADGE_TONE_CLASSES[badge.tone]}`}>{badge.label}</span>;
                                             })()}
-                                            <button
-                                                type="button"
-                                                onClick={(e) => toggleFavorite(movie.id, e)}
-                                                aria-label={movie.isFavorite ? `Retirer ${movie.title} des favoris` : `Ajouter ${movie.title} aux favoris`}
-                                                aria-pressed={movie.isFavorite}
-                                                className="group/fav -my-2.5 -mr-2.5 ml-auto flex h-11 w-11 shrink-0 items-center justify-center"
-                                            >
-                                                <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-xs text-white/80 backdrop-blur-md transition-all group-hover/fav:bg-black/80">
-                                                    <Icon name="heart" filled={movie.isFavorite} className={`h-3.5 w-3.5 ${movie.isFavorite ? 'text-rose-500' : ''}`} />
-                                                </span>
-                                            </button>
+                                            {movie.type === 'S\u00e9rie' && (() => {
+                                                const state = libraryStates[movie.id];
+                                                const label = state?.ready ? 'Disponible'
+                                                    : state?.state === 'downloading' ? 'Téléchargement'
+                                                        : ['requested', 'searching', 'imported'].includes(state?.state) ? 'En route'
+                                                            : state?.state === 'error' ? 'À vérifier' : '';
+                                                return label && <span className="rounded-md bg-black/70 px-2 py-1 text-[10px] font-semibold text-white shadow backdrop-blur">{label}</span>;
+                                            })()}
                                         </div>
+                                        {Number(movie.rating) > 0 && <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-xs font-semibold text-white backdrop-blur">★ {Number(movie.rating).toLocaleString('fr-FR')} / 5</span>}
                                     </div>
-
-                                    {/* Rating Stars Overlay */}
-                                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-0.5 backdrop-blur-sm bg-black/40 px-1.5 py-0.5 rounded-md">
-                                        {(() => {
-                                            const rating = parseFloat(movie.rating) || 0;
-                                            return [1, 2, 3, 4, 5].map((idx) => {
-                                                const fillRatio = rating >= idx ? 1 : rating >= idx - 0.5 ? 0.5 : 0;
-                                                return <StarIcon key={idx} fillRatio={fillRatio} size={13} isDarkMode={true} />;
-                                            });
-                                        })()}
-                                    </div>
-                                </div>
-
-                                {/* Card Meta */}
-                                <div className={`p-3.5 flex flex-col flex-1 justify-between ${isDarkMode ? 'bg-[#0a0a0a]' : 'bg-white'
-                                    }`}>
-                                    <div>
-                                        <h2 className={`text-sm font-semibold truncate group-hover:text-[#635bff] transition-colors ${isDarkMode ? 'text-white' : 'text-[#0a2540]'
-                                            }`}>
-                                            {movie.title}
-                                        </h2>
-                                        <p className={`text-xs truncate mt-0.5 ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
-                                            }`}>
-                                            {movie.director} • {movie.year}
+                                    <div className={`p-3 ${isDarkMode ? 'bg-[#0a0a0a]' : 'bg-white'}`}>
+                                        <h2 className={`line-clamp-2 min-h-10 text-left text-sm font-semibold leading-5 transition-colors group-hover:text-[#635bff] ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>{movie.title}</h2>
+                                        <p className={`mt-1 truncate text-xs ${isDarkMode ? 'text-white/55' : 'text-[#58677a]'}`}>
+                                            {[! /inconnu/i.test(movie.director || '') ? movie.director : '', movie.year !== '—' ? movie.year : ''].filter(Boolean).join(' · ') || (movie.type === 'S\u00e9rie' ? 'Série' : 'Film')}
                                         </p>
                                     </div>
-
-                                    <div className={`mt-3 flex items-center justify-between text-xs font-mono border-t pt-2 ${isDarkMode ? 'text-white/40 border-white/5' : 'text-[#425466] border-[#e3e8ee]'
-                                        }`}>
-                                        <span>{movie.runtime}</span>
-                                        <span className="font-semibold text-[#635bff]">{['Terminé', 'Terminée'].includes(movie.status) ? 'Vu' : movie.status}</span>
-                                    </div>
-                                </div>
-                            </div>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={(event) => toggleFavorite(movie.id, event)}
+                                    aria-label={movie.isFavorite ? `Retirer ${movie.title} des favoris` : `Ajouter ${movie.title} aux favoris`}
+                                    aria-pressed={movie.isFavorite}
+                                    className={`absolute right-2 top-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow backdrop-blur transition hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${movie.isFavorite ? 'text-rose-400' : 'text-white/90'}`}
+                                >
+                                    <Icon name="heart" filled={movie.isFavorite} className="h-4 w-4" />
+                                </button>
+                            </article>
                         ))}
                     </div>
 
@@ -1983,10 +1903,13 @@ export default function BackstagePrototype() {
                         </div>
                     )}
 
-                    {filteredMovies.length === 0 && !catalogueLoading && !catalogueError && libraryStatesLoaded && (
+                    {gridMovies.length === 0 && !showEnRoute && !catalogueLoading && !catalogueError && libraryStatesLoaded && (
                         <div className={`py-20 text-center font-mono text-sm ${isDarkMode ? 'text-white/40' : 'text-[#425466]'
                             }`}>
-                            {collection === 'Séries' ? 'Aucune série ne correspond à ce filtre.' : 'Aucun film ne correspond à ce filtre.'}
+                            {filteredMovies.length === 0
+                                ? (collection === 'Séries' ? 'Aucune série ne correspond à ce filtre.' : 'Aucun film ne correspond à ce filtre.')
+                                : (collection === 'Séries' ? 'Aucune série disponible à regarder.' : 'Aucun film disponible à regarder.')}
+                            {libraryFilterCount > 0 && <button type="button" onClick={resetLibraryFilters} className="mx-auto mt-3 block rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff]">Effacer les filtres</button>}
                         </div>
                     )}
                     </>}
@@ -2005,6 +1928,8 @@ export default function BackstagePrototype() {
                     isDarkMode={isDarkMode}
                     isAdmin={isAdmin}
                     mediaAction={mediaAction}
+                    loadError={seriesLoadError}
+                    onRetry={() => openSeries(selectedSeries)}
                     onClose={closeSeries}
                     onPlayEpisode={openEpisodePlayer}
                     onToggleEpisode={toggleEpisode}
@@ -2018,6 +1943,10 @@ export default function BackstagePrototype() {
                     onUseOriginalTitle={useOriginalSeriesTitle}
                     seasonRentals={rentals.filter((rental) => rental.media_id === selectedSeries.id && rental.rental_scope === 'season')}
                     onRequestParts={requestSeriesParts}
+                    canExploreGenre={(genre) => movies.some((media) => media.type === 'Série' && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.genre?.includes(genre))}
+                    onExploreGenre={(genre) => exploreLibrary('Séries', 'genre', genre)}
+                    canExploreCreator={(creator) => movies.some((media) => media.type === 'Série' && media.id !== selectedSeries.id && isLibraryMedia(media, libraryStates) && media.director === creator)}
+                    onExploreCreator={(creator) => exploreLibrary('Séries', 'director', creator)}
                     rentalPanel={selectedRental && (
                         <div className="rounded-xl border border-[#635bff]/30 bg-[#635bff]/5 p-4 text-xs">
                             <div>Location : <strong>{rentalStatusLabel(selectedRental)}</strong></div>
@@ -2042,33 +1971,31 @@ export default function BackstagePrototype() {
                         onClick={(e) => e.stopPropagation()}
                     >
                         {/* Hero Horizontal Movie Backdrop Header */}
-                        <div className="relative aspect-[16/9] w-full bg-slate-950 overflow-hidden shrink-0 group">
-                            {selectedMovie.backdrop && selectedMovie.backdrop !== selectedMovie.poster ? (
+                        <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-slate-950 group sm:aspect-[16/7]">
+                            {selectedMovie.backdrop && selectedMovie.backdrop !== selectedMovie.poster && !filmBackdropFailed ? (
                                 <>
                                     {/* Ambient Blurred Background for Vertical Covers */}
                                     <img
                                         src={selectedMovie.backdrop}
-                                        alt={selectedMovie.title}
+                                        alt=""
+                                        onError={() => setFilmBackdropFailed(true)}
                                         className="absolute inset-0 w-full h-full object-cover blur-xl opacity-40 scale-110"
                                     />
 
                                     {/* Main Banner Image (Full horizontal cover / fitted) */}
                                     <img
                                         src={selectedMovie.backdrop}
-                                        alt={selectedMovie.title}
+                                        alt=""
+                                        onError={() => setFilmBackdropFailed(true)}
                                         className="relative w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                                     />
                                 </>
                             ) : (
                                 /* Clean Horizontal Fallback Header when no horizontal backdrop exists */
                                 <div className="relative w-full h-full bg-gradient-to-br from-[#1a1c29] via-[#0d101d] to-[#04060c] flex items-center px-6 gap-5 overflow-hidden">
-                                    <img
-                                        src={selectedMovie.poster}
-                                        alt={selectedMovie.title}
-                                        className="absolute right-[-10%] top-[-20%] w-[70%] opacity-20 blur-2xl object-cover pointer-events-none"
-                                    />
+                                    <PosterImage src={selectedMovie.poster} title={selectedMovie.title} className="pointer-events-none absolute right-[-10%] top-[-20%] h-[140%] w-[70%] object-cover opacity-20 blur-2xl" />
                                     <div className="relative z-10 w-20 h-28 rounded-lg overflow-hidden border border-white/20 shadow-2xl shrink-0">
-                                        <img src={selectedMovie.poster} alt={selectedMovie.title} className="w-full h-full object-cover" />
+                                        <PosterImage src={selectedMovie.poster} title={selectedMovie.title} className="h-full w-full object-cover" />
                                     </div>
                                     <div className="relative z-10 text-white flex-1 min-w-0">
                                         <span className="text-xs font-mono uppercase bg-[#635bff] text-white px-2 py-0.5 rounded font-bold shadow">
@@ -2093,27 +2020,28 @@ export default function BackstagePrototype() {
                                 ✕
                             </button>
 
-                            {/* Header Info Overlay */}
-                            <div className="absolute bottom-4 left-6 right-6 flex items-end justify-between">
-                                <div>
-                                    <div className="flex items-center gap-2 mb-1.5">
-                                        <span className="text-xs font-mono uppercase bg-[#635bff] text-white px-2 py-0.5 rounded font-bold shadow-md">
-                                            FICHE CINÉMA
-                                        </span>
-                                        <span className="text-xs font-mono text-white/70">{selectedMovie.year}</span>
-                                        {selectedMovie.supports?.filter((support) => ['Serveur', 'Physique', 'Streaming', 'Cinéma'].includes(support)).map((support) => (
-                                            <span key={support} className="text-xs font-mono uppercase bg-[#d9351c] text-white px-2 py-0.5 rounded-full font-bold shadow">
-                                                {support}
-                                            </span>
-                                        ))}
+                            <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-3 sm:bottom-6 sm:left-7 sm:right-7">
+                                <div className="min-w-0 flex-1">
+                                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                                        <span className="text-xs font-mono uppercase bg-[#635bff] text-white px-2 py-0.5 rounded font-bold shadow-md">Film</span>
+                                        {selectedMovie.year !== '\u2014' && <span className="text-xs font-mono text-white/70">{selectedMovie.year}</span>}
+                                        {selectedMovie.supports?.filter((support) => ['Serveur', 'Physique', 'Streaming', 'Cin\u00e9ma'].includes(support)).map((support) => <span key={support} className="rounded-full bg-black/55 px-2 py-0.5 text-xs font-mono text-white/85">{support}</span>)}
                                     </div>
-
-                                    <h2 className="text-3xl font-serif font-bold text-white tracking-tight leading-tight drop-shadow-md">
-                                        {selectedMovie.title}
-                                    </h2>
-                                    <p className="text-xs text-white/80 mt-1 font-mono">
-                                        Réalisé par {selectedMovie.director}{tmdbRating.mediaId === selectedMovie.id && tmdbRating.runtime ? ` • ${formatRuntime(tmdbRating.runtime)}` : ''}
+                                    <h2 className="text-3xl font-serif font-bold leading-tight tracking-tight text-white drop-shadow-md">{selectedMovie.title}</h2>
+                                    <p className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-white/80">
+                                        <span>R\u00e9alis\u00e9 par</span>
+                                        {movies.some((movie) => movie.type === 'Film' && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.director === selectedMovie.director)
+                                            ? <button type="button" onClick={() => exploreLibrary('Films', 'director', selectedMovie.director)} className="underline decoration-white/40 underline-offset-2 hover:decoration-white">{selectedMovie.director}</button>
+                                            : <span>{selectedMovie.director}</span>}
+                                        {tmdbRating.mediaId === selectedMovie.id && tmdbRating.runtime && <span>\u00b7 {formatRuntime(tmdbRating.runtime)}</span>}
                                     </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    {mediaAction.canPlay || !mediaAction.disabled
+                                        ? <button type="button" onClick={mediaAction.canPlay ? openPlayer : openAcquisition} disabled={playbackOffline} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60 ${mediaAction.canPlay ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-[#635bff] hover:bg-[#5048e5]'}`}><Icon name={mediaAction.canPlay ? 'play' : 'download'} />{mediaAction.canPlay ? 'Lire' : mediaAction.label}</button>
+                                        : <span role="status" className="rounded-lg bg-black/55 px-3 py-2 text-sm text-white/90 backdrop-blur">{mediaAction.label}</span>}
+                                    <button type="button" onClick={() => shareMedia(selectedMovie)} aria-label={`Partager ${selectedMovie.title}`} title="Partager le lien" className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/30 bg-black/35 text-white backdrop-blur hover:bg-black/55"><Icon name="send" /></button>
+                                    <button type="button" onClick={(event) => toggleFavorite(selectedMovie.id, event)} aria-label={selectedMovie.isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'} className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/30 bg-black/35 text-white backdrop-blur hover:bg-black/55"><Icon name="heart" filled={selectedMovie.isFavorite} className={selectedMovie.isFavorite ? 'text-rose-400' : ''} /></button>
                                 </div>
                             </div>
                         </div>
@@ -2254,27 +2182,6 @@ export default function BackstagePrototype() {
                                     </div>
                                 </div>
                             )}
-
-                            <div className={`flex items-center justify-between gap-4 rounded-xl border p-4 shadow-sm ${isDarkMode ? 'border-white/10 bg-[#0a0a0a]' : 'border-[#e3e8ee] bg-white'}`}>
-                                <div className="flex min-w-0 items-center gap-3">
-                                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${mediaAction.canPlay ? 'bg-emerald-500 text-white' : 'bg-[#635bff] text-white'}`} aria-hidden="true">{mediaAction.canPlay ? '✓' : '+'}</div>
-                                    <div className="min-w-0"><p className="text-sm font-semibold">{mediaAction.canPlay ? 'Disponible dans ta bibliothèque' : mediaAction.disabled ? mediaAction.label : 'Ce film n’est pas encore disponible'}</p><p className="mt-0.5 truncate text-xs opacity-75">{playbackOffline ? <span className="font-semibold text-amber-600">Serveur de lecture hors ligne — réessaie dans quelques minutes</span> : mediaAction.canPlay ? 'Prêt à regarder' : mediaAction.checking ? 'Un instant…' : (isAdmin ? 'Lancer une demande de téléchargement via Seerr' : selectedMedia?.type === 'Série' ? 'Demande-la à l’admin' : 'Location de 21 jours, lisible dès la fin du téléchargement')}</p></div>
-                                </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                <button type="button" onClick={() => shareMedia(selectedMovie)} className={`rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${isDarkMode ? 'border-white/15 text-white/70 hover:bg-white/10' : 'border-[#e3e8ee] text-[#425466] hover:bg-[#f6f9fc]'}`} aria-label={`Partager le lien de ${selectedMovie.title}`} title="Partager le lien"><Icon name="send" /></button>
-                                <button type="button" onClick={(event) => toggleFavorite(selectedMovie.id, event)} className={`rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${selectedMovie.isFavorite ? 'border-red-500/40 bg-red-500/10 text-red-500' : isDarkMode ? 'border-white/15 text-white/70 hover:bg-white/10' : 'border-[#e3e8ee] text-[#425466] hover:bg-[#f6f9fc]'}`} aria-label={selectedMovie.isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}>{selectedMovie.isFavorite ? '♥' : '♡'}</button>
-                                <button
-                                    onClick={mediaAction.disabled ? undefined : mediaAction.canPlay ? openPlayer : openAcquisition}
-                                    disabled={mediaAction.disabled}
-                                    className={mediaAction.canPlay
-                                        ? 'flex items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60'
-                                        : 'flex items-center gap-2 whitespace-nowrap rounded-lg bg-[#635bff] px-4 py-2.5 text-xs font-semibold text-white shadow-md transition-all hover:bg-[#5048e5] disabled:cursor-not-allowed disabled:opacity-60'}
-                                >
-                                    {mediaAction.canPlay && <span aria-hidden="true" className="text-base leading-none">▶</span>}
-                                    <span>{mediaAction.label}</span>
-                                </button>
-                                </div>
-                            </div>
 
                             {selectedRental && (
                                 <div className={`mt-4 rounded-xl border p-4 text-xs ${isDarkMode ? 'border-[#635bff]/30 bg-[#635bff]/10' : 'border-[#635bff]/30 bg-[#635bff]/5'}`}>
@@ -2427,26 +2334,15 @@ export default function BackstagePrototype() {
                                         GENRES DU FILM
                                     </h3>
                                     <div className="flex flex-wrap gap-1.5 mb-3">
-                                        {selectedMovie.genre.map((g, idx) => (
-                                            <span
-                                                key={idx}
-                                                className={`text-xs font-mono px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${isDarkMode
-                                                    ? 'bg-white/5 text-white/80 border-white/10'
-                                                    : 'bg-[#f6f9fc] text-[#0a2540] border-[#e3e8ee]'
-                                                    }`}
-                                            >
-                                                #{g}
-                                                {isAdmin && selectedMovie.genre.length > 1 && (
-                                                    <button
-                                                        onClick={() => handleRemoveGenre(selectedMovie.id, g)}
-                                                        className="text-xs hover:text-red-500 font-bold ml-0.5 cursor-pointer"
-                                                        title="Supprimer ce genre"
-                                                    >
-                                                        ✕
-                                                    </button>
-                                                )}
-                                            </span>
-                                        ))}
+                                        {selectedMovie.genre.map((genre) => {
+                                            const canExplore = movies.some((movie) => movie.type === 'Film' && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.genre?.includes(genre));
+                                            return <span key={genre} className={`text-xs font-mono px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${isDarkMode ? 'bg-white/5 text-white/80 border-white/10' : 'bg-[#f6f9fc] text-[#0a2540] border-[#e3e8ee]'}`}>
+                                                {canExplore
+                                                    ? <button type="button" onClick={() => exploreLibrary('Films', 'genre', genre)} title={`Voir les films du genre ${genre}`} className="hover:text-[#635bff]">#{genre}</button>
+                                                    : <span>#{genre}</span>}
+                                                {isAdmin && selectedMovie.genre.length > 1 && <button type="button" onClick={() => handleRemoveGenre(selectedMovie.id, genre)} className="ml-0.5 text-xs font-bold hover:text-red-500" title="Supprimer ce genre">×</button>}
+                                            </span>;
+                                        })}
                                     </div>
                                     {/* Dropdown de sélection des genres */}
                                     {isAdmin && <select

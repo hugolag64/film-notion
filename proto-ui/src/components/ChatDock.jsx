@@ -91,9 +91,12 @@ function FilmShowtimes({ state, isDarkMode }) {
     </div>;
 }
 
-export default function ChatDock({ isDarkMode, onOpenFilm }) {
+export default function ChatDock({ isDarkMode, onOpenFilm, openSignal = 0, hideFabOnMobile = false }) {
     const { user } = useAuth();
     const [open, setOpen] = useState(() => readStorage(OPEN_KEY, false));
+    useEffect(() => {
+        if (openSignal > 0) setOpen(true);
+    }, [openSignal]);
     const [messages, setMessages] = useState([]);
     const [lastRead, setLastRead] = useState(() => readStorage(LAST_READ_KEY, 0));
     const [draft, setDraft] = useState('');
@@ -261,7 +264,7 @@ export default function ChatDock({ isDarkMode, onOpenFilm }) {
         return <button
             type="button"
             onClick={() => setOpen(true)}
-            className={`chat-fab fixed z-[60] flex h-12 w-12 items-center justify-center rounded-full bg-[#635bff] text-white shadow-[0_8px_24px_rgba(99,91,255,0.45)] transition-transform hover:scale-105 ${dockPosition}`}
+        className={`chat-fab fixed z-40 flex h-12 w-12 items-center justify-center rounded-full bg-[#635bff] text-white shadow-[0_8px_24px_rgba(99,91,255,0.45)] transition-transform hover:scale-105 ${hideFabOnMobile ? 'hidden lg:flex' : ''} ${dockPosition}`}
             aria-label={unread ? `Ouvrir le salon, ${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}` : 'Ouvrir le salon'}
             title="Salon"
         >
@@ -271,7 +274,7 @@ export default function ChatDock({ isDarkMode, onOpenFilm }) {
     }
 
     return <section
-        className={`chat-panel fixed z-[60] flex h-[min(32rem,calc(100dvh-8rem))] w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border shadow-2xl backdrop-blur-xl ${surface} ${dockPosition}`}
+        className={`chat-panel fixed z-40 flex h-[min(32rem,calc(100dvh-8rem))] w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border shadow-2xl backdrop-blur-xl ${surface} ${dockPosition}`}
         aria-label="Salon"
     >
         <header className="flex items-center gap-2 border-b border-current/10 px-4 py-3">
