@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import createLayerHistory from './layerHistory.js';
 
 /*
  * One stack for every overlay (detail sheet, dialogs, admin, account…).
@@ -11,7 +12,7 @@ import { useEffect, useRef } from 'react';
  *   hidden from screen readers), except elements marked data-layer-keep.
  */
 const stack = [];
-let popsToIgnore = 0;
+let layerHistory = null;
 let listening = false;
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -41,10 +42,7 @@ function refreshInert() {
 }
 
 function onPopState() {
-    if (popsToIgnore > 0) {
-        popsToIgnore -= 1;
-        return;
-    }
+    if (layerHistory.consumePop()) return;
     const top = stack[stack.length - 1];
     if (top) {
         top.closedByHistory = true;
@@ -84,6 +82,7 @@ function onKeyDown(event) {
 function ensureListeners() {
     if (listening) return;
     listening = true;
+    layerHistory = createLayerHistory(window.history);
     window.addEventListener('popstate', onPopState);
     // Capture phase: runs before any component-level Escape handler.
     window.addEventListener('keydown', onKeyDown, true);
@@ -108,7 +107,7 @@ export default function useLayer(open, onClose, url) {
         const opener = document.activeElement;
         const entry = {ref, closedByHistory: false, close: () => closeRef.current?.()};
         stack.push(entry);
-        window.history.pushState({backstageLayer: stack.length}, '', urlRef.current || window.location.href);
+        layerHistory.open({backstageLayer: stack.length}, urlRef.current || window.location.href);
 
         const frame = window.requestAnimationFrame(() => {
             refreshInert();
@@ -125,8 +124,7 @@ export default function useLayer(open, onClose, url) {
             refreshInert();
             if (!entry.closedByHistory) {
                 // Closed from the UI: drop the history entry we added.
-                popsToIgnore += 1;
-                window.history.back();
+                layerHistory.close();
             }
             if (opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll: true});
         };
