@@ -272,6 +272,12 @@ export default function BackstagePrototype() {
     const [libraryWindow, setLibraryWindow] = useState({key: '', count: LIBRARY_BATCH_SIZE});
     const [addQuery, setAddQuery] = useState('');
     const [addResults, setAddResults] = useState([]);
+    // Documentaires only: add a one-off ('single') or a series ('series').
+    const [docAddKind, setDocAddKind] = useState('single');
+    const addingSeries = isAdmin && (collection === 'Séries' || (collection === 'Documentaires' && docAddKind === 'series'));
+    const addDialogTitle = collection === 'Documentaires'
+        ? (isAdmin ? 'Ajouter un documentaire' : 'Louer un documentaire')
+        : isAdmin ? (collection === 'Séries' ? 'Ajouter une série' : 'Ajouter un film') : 'Louer un film';
     const [addSearching, setAddSearching] = useState(false);
     const addSearchId = useRef(0);
     const [addLoading, setAddLoading] = useState(false);
@@ -1243,12 +1249,12 @@ export default function BackstagePrototype() {
     const addFromTMDB = async (tmdbId) => {
         setAddLoading(true);
         try {
-            const created = collection === 'Séries'
+            const created = addingSeries
                 ? await createSeriesFromTMDB(tmdbId)
                 : await createMediaFromTMDB(tmdbId);
             await loadRealMedias();
             setShowAddDialog(false);
-            if (collection === 'Séries') {
+            if (addingSeries) {
                 await openSeries({
                     ...created,
                     poster: created.cover_url,
@@ -1272,9 +1278,10 @@ export default function BackstagePrototype() {
         }
         setAddSearching(true);
         try {
-            const results = isAdmin && collection === 'Séries'
+            const found = addingSeries
                 ? await searchTMDBTV(trimmed)
                 : await searchTMDB(trimmed);
+            const results = collection === 'Documentaires' ? documentaryResults(found) : found;
             // Ignore answers to an older query: the user kept typing.
             if (requestId === addSearchId.current) setAddResults(results);
         } catch {
@@ -1290,7 +1297,7 @@ export default function BackstagePrototype() {
         const timer = window.setTimeout(() => searchToAdd(addQuery), 350);
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [addQuery, showAddDialog, collection]);
+    }, [addQuery, showAddDialog, collection, docAddKind]);
 
     // Overlays: Escape / Back close the top one, focus is trapped and restored.
     const addDialogRef = useLayer(showAddDialog, () => setShowAddDialog(false));
@@ -1630,7 +1637,7 @@ export default function BackstagePrototype() {
                             </svg>
                         </button>
                         {(isAdmin || collection !== 'Séries') && <button onClick={() => setShowAddDialog(true)} className="hidden whitespace-nowrap bg-[#635bff] px-3 py-2 text-xs font-semibold text-white shadow-md transition-all hover:bg-[#5048e5] lg:block">
-                            {isAdmin ? (collection === 'Séries' ? 'Ajouter une série' : 'Ajouter un film') : 'Louer un film'}
+                            {collection === 'Documentaires' ? (isAdmin ? 'Ajouter' : 'Louer') : isAdmin ? (collection === 'Séries' ? 'Ajouter une série' : 'Ajouter un film') : 'Louer un film'}
                         </button>}
                         {user?.role === 'admin' && <button onClick={() => setShowAdminCenter(true)} className="hidden rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff] lg:block" title="Ouvrir l’administration">
                             Administration
@@ -2460,16 +2467,20 @@ export default function BackstagePrototype() {
             {/* TMDB Search & Relink Modal */}
             {showAddDialog && (
                 <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-4 pt-[8vh]" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddDialog(false); }}>
-                    <div className={`flex max-h-[84vh] w-full max-w-xl flex-col overflow-hidden rounded-xl shadow-2xl outline-none ${isDarkMode ? 'bg-[#0e0e11] text-white' : 'bg-white text-[#0a2540]'}`} role="dialog" aria-modal="true" ref={addDialogRef} tabIndex={-1} aria-label={isAdmin ? (collection === 'Séries' ? 'Ajouter une série' : 'Ajouter un film') : 'Louer un film'}>
+                    <div className={`flex max-h-[84vh] w-full max-w-xl flex-col overflow-hidden rounded-xl shadow-2xl outline-none ${isDarkMode ? 'bg-[#0e0e11] text-white' : 'bg-white text-[#0a2540]'}`} role="dialog" aria-modal="true" ref={addDialogRef} tabIndex={-1} aria-label={addDialogTitle}>
                         <div className="border-b border-current/10 p-5 pb-4">
-                            <div className="mb-3 flex items-center justify-between"><h2 className="font-serif text-lg font-bold">{isAdmin ? (collection === 'Séries' ? 'Ajouter une série' : 'Ajouter un film') : 'Louer un film'}</h2><button type="button" onClick={() => setShowAddDialog(false)} className="rounded px-2 py-1 text-sm opacity-75 hover:opacity-100" aria-label="Fermer (Échap)" title="Fermer (Échap)">✕</button></div>
-                            <div className="relative"><input autoFocus aria-label="Titre à rechercher" value={addQuery} onChange={e => setAddQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && searchToAdd()} placeholder={collection === 'Séries' ? 'Titre de la série' : 'Titre du film'} className={`w-full rounded-lg border px-3 py-2.5 pr-24 outline-none focus:border-[#635bff] ${isDarkMode ? 'border-white/15 bg-white/5' : 'border-[#e3e8ee]'}`}/><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs opacity-75">{addSearching ? 'Recherche…' : addQuery.trim().length >= 2 ? `${addResults.length} résultat${addResults.length > 1 ? 's' : ''}` : ''}</span></div>
+                            <div className="mb-3 flex items-center justify-between"><h2 className="font-serif text-lg font-bold">{addDialogTitle}</h2><button type="button" onClick={() => setShowAddDialog(false)} className="rounded px-2 py-1 text-sm opacity-75 hover:opacity-100" aria-label="Fermer (Échap)" title="Fermer (Échap)">✕</button></div>
+                            {isAdmin && collection === 'Documentaires' && <div role="group" aria-label="Format à ajouter" className="mb-3 flex gap-2">
+                                {/* Results of the other kind must not stay clickable: their ids mean something else. */}
+                                {[['single', 'En une fois'], ['series', 'Série']].map(([value, label]) => <button key={value} type="button" aria-pressed={docAddKind === value} onClick={() => { if (docAddKind !== value) { addSearchId.current += 1; setAddResults([]); setDocAddKind(value); } }} className={`min-h-9 rounded-lg border px-3 text-sm font-medium transition ${docAddKind === value ? 'border-[#635bff] bg-[#635bff] text-white' : 'border-current/15 opacity-75 hover:opacity-100'}`}>{label}</button>)}
+                            </div>}
+                            <div className="relative"><input autoFocus aria-label="Titre à rechercher" value={addQuery} onChange={e => setAddQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && searchToAdd()} placeholder={collection === 'Documentaires' ? 'Titre du documentaire' : collection === 'Séries' ? 'Titre de la série' : 'Titre du film'} className={`w-full rounded-lg border px-3 py-2.5 pr-24 outline-none focus:border-[#635bff] ${isDarkMode ? 'border-white/15 bg-white/5' : 'border-[#e3e8ee]'}`}/><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs opacity-75">{addSearching ? 'Recherche…' : addQuery.trim().length >= 2 ? `${addResults.length} résultat${addResults.length > 1 ? 's' : ''}` : ''}</span></div>
                         </div>
                         <div className={`flex-1 space-y-2 overflow-y-auto p-5 pt-4 ${addSearching ? 'opacity-75' : ''}`}>
                             {addLoading && <p className="text-sm opacity-70">Ajout en cours…</p>}
                             {!addLoading && addQuery.trim().length < 2 && <p className="py-6 text-center text-sm opacity-75">Tape au moins 2 lettres : les résultats s’affichent au fur et à mesure.</p>}
-                            {!addLoading && !addSearching && addQuery.trim().length >= 2 && addResults.length === 0 && <p className="py-6 text-center text-sm opacity-75">Aucun résultat sur TMDB.</p>}
-                            {!addLoading && addResults.map(result => <button type="button" key={result.tmdb_id} onClick={() => isAdmin ? (collection === 'Séries' ? addFromTMDB(result.tmdb_id) : prepareSeerrFilmRequest(result)) : (setShowAddDialog(false), openTMDBPreview({tmdb_id: result.tmdb_id, title: result.title}))} className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left transition hover:border-[#635bff] ${isDarkMode ? 'border-white/10 hover:bg-white/5' : 'border-[#e3e8ee] hover:bg-[#f6f9fc]'}`}>
+                            {!addLoading && !addSearching && addQuery.trim().length >= 2 && addResults.length === 0 && <p className="py-6 text-center text-sm opacity-75">{collection === 'Documentaires' ? 'Aucun documentaire trouvé sur TMDB.' : 'Aucun résultat sur TMDB.'}</p>}
+                            {!addLoading && addResults.map(result => <button type="button" key={result.tmdb_id} onClick={() => isAdmin ? (addingSeries ? addFromTMDB(result.tmdb_id) : prepareSeerrFilmRequest(result)) : (setShowAddDialog(false), openTMDBPreview({tmdb_id: result.tmdb_id, title: result.title}))} className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left transition hover:border-[#635bff] ${isDarkMode ? 'border-white/10 hover:bg-white/5' : 'border-[#e3e8ee] hover:bg-[#f6f9fc]'}`}>
                                 {result.poster_url ? <img src={result.poster_url} alt="" loading="lazy" className="h-16 w-11 shrink-0 rounded object-cover" /> : <span className="flex h-16 w-11 shrink-0 items-center justify-center rounded bg-current/10 text-lg opacity-40"><Icon name="film" className="h-5 w-5" /></span>}
                                 <span className="min-w-0"><strong className="block truncate">{result.title}</strong><span className="text-xs opacity-75">{result.release_date?.slice(0, 4) || 'Date inconnue'}</span>{result.overview && <span className="mt-0.5 line-clamp-1 block text-xs opacity-75">{result.overview}</span>}</span>
                             </button>)}
