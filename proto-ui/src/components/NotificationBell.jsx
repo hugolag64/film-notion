@@ -11,7 +11,7 @@ const timeLabel = (value) => {
     });
 };
 
-export default function NotificationBell({ isDarkMode }) {
+export default function NotificationBell({ isDarkMode, onOpenNotification }) {
     const [notifications, setNotifications] = useState([]);
     const [open, setOpen] = useState(false);
     const containerRef = useRef(null);
@@ -49,6 +49,8 @@ export default function NotificationBell({ isDarkMode }) {
         if (notification.read_at) return;
         try {
             await markNotificationRead(notification.id);
+        } catch {
+            // Opening the linked media should not depend on the read marker.
         } finally {
             await refresh();
         }
@@ -86,7 +88,11 @@ export default function NotificationBell({ isDarkMode }) {
                 {notifications.slice(0, 20).map((notification) => <button
                     key={notification.id}
                     type="button"
-                    onClick={() => markRead(notification)}
+                    onClick={() => {
+                        void markRead(notification);
+                        setOpen(false);
+                        if (notification.media_id) onOpenNotification?.(notification);
+                    }}
                     className={`flex w-full gap-2 border-b border-current/5 px-4 py-3 text-left text-xs last:border-0 hover:bg-[#635bff]/5 ${notification.read_at ? 'opacity-75' : ''}`}
                 >
                     <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${notification.read_at ? 'bg-transparent' : 'bg-[#635bff]'}`} aria-hidden="true" />

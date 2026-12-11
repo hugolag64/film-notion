@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { countQueuedRentals, countRentalsInUse, isActiveRental, isQueuedRental, rentalDisplayStatus, rentalExpiryLabel, rentalStatusLabel, rentalTitle } from '../rentals';
 import useLayer from '../useLayer';
+import MediaPoster from './MediaPoster';
 
 const posterUrl = (path, size = 'w500') => path
     ? (path.startsWith('http') ? path : `https://image.tmdb.org/t/p/${size}${path}`)
@@ -37,7 +38,7 @@ function ContinueCard({ item, isDarkMode, onOpenMedia, onResume }) {
     return <article className={`group w-[calc((100%-60px)/6)] min-w-[230px] shrink-0 snap-start overflow-hidden rounded-xl border ${panelClass(isDarkMode)} shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-[#635bff]/60 hover:shadow-xl`}>
         <div className="flex min-h-40">
             <div className="relative w-24 shrink-0 overflow-hidden bg-slate-900 sm:w-28">
-                {image ? <img src={image} alt={`Affiche de ${media?.title || item.title}`} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /> : <div className="flex h-full items-center justify-center p-4 text-center text-xs text-white/50">Affiche indisponible</div>}
+                <MediaPoster src={image} title={media?.title || item.title} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
                 <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
                 <span className="absolute bottom-3 left-3 rounded-full bg-black/65 px-2 py-1 text-xs font-mono font-bold text-white">{Math.round(item.percent || 0)} %</span>
             </div>
@@ -68,7 +69,7 @@ function RecommendationCard({ item, isDarkMode, onOpenDetails, onAddWatchlist, o
     return <article className={`w-52 shrink-0 overflow-hidden rounded-2xl border ${panelClass(isDarkMode)} shadow-sm`}>
         <button type="button" className="group block w-full text-left" onClick={() => onOpenDetails(item)} aria-label={`Voir la fiche de ${item.title}`}>
             <div className="relative aspect-[2/3] overflow-hidden bg-slate-900">
-                {image ? <img src={image} alt={`Affiche de ${item.title}`} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /> : <div className="flex h-full items-center justify-center p-4 text-center text-xs text-white/50">Affiche indisponible</div>}
+                <MediaPoster src={image} title={item.title} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pb-3 pt-10 text-white">
                     <span className="text-xs font-mono font-bold">★ {item.vote_average ? item.vote_average.toFixed(1) : '—'}</span>
                 </div>
@@ -94,7 +95,7 @@ function RequestCard({ item, isDarkMode, onCancelRequest, cancellingRequest, onO
     const open = () => onOpenRequest(item);
     return <article role="button" tabIndex={0} onClick={open} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }} className={`flex min-w-[280px] shrink-0 cursor-pointer overflow-hidden rounded-xl border ${panelClass(isDarkMode)} shadow-sm transition hover:-translate-y-0.5 hover:border-[#635bff]/60`}>
         <div className="relative h-36 w-24 shrink-0 overflow-hidden bg-slate-900">
-            {item.poster_url ? <img src={item.poster_url} alt={`Affiche de ${item.title}`} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center p-3 text-center text-[10px] text-white/50">Affiche indisponible</div>}
+            <MediaPoster src={item.poster_url} title={item.title} className="h-full w-full object-cover" />
         </div>
         <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
             <div>
@@ -113,7 +114,7 @@ function RequestDetailModal({ item, isDarkMode, onClose, onCancelRequest, cancel
         <section className={`w-full max-w-lg overflow-hidden rounded-2xl border shadow-2xl ${panelClass(isDarkMode)}`} onClick={(event) => event.stopPropagation()} ref={layerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Détails de la demande ${item.title}`}>
             <div className="flex items-start gap-4 p-5">
                 <div className="h-32 w-22 shrink-0 overflow-hidden rounded-lg bg-slate-900">
-                    {item.poster_url ? <img src={item.poster_url} alt={`Affiche de ${item.title}`} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center p-3 text-center text-[10px] text-white/50">Affiche indisponible</div>}
+                    <MediaPoster src={item.poster_url} title={item.title} className="h-full w-full object-cover" />
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-mono uppercase tracking-[0.2em] text-[#635bff]">Demande Seerr</p><h2 className="mt-1 text-xl font-serif font-bold">{item.title}</h2></div><button type="button" onClick={onClose} className="rounded-full border border-current/10 px-2.5 py-1 text-xs opacity-70 hover:opacity-100" aria-label="Fermer">×</button></div>
@@ -157,7 +158,7 @@ function RentalCard({ rental, media, isDarkMode, onOpenMedia, onKeepRental, onCa
     const open = () => onOpenMedia({id: rental.media_id});
     return <article className={`flex w-[290px] shrink-0 overflow-hidden rounded-xl border ${panelClass(isDarkMode)} shadow-sm transition hover:-translate-y-0.5 hover:border-[#635bff]/60`}>
         <button type="button" onClick={open} className="relative h-40 w-26 shrink-0 overflow-hidden bg-slate-900" aria-label={`Ouvrir la fiche de ${title}`}>
-            {image ? <img src={image} alt={`Affiche de ${title}`} className="h-full w-full object-cover" /> : <span className="flex h-full items-center justify-center p-3 text-center text-[10px] text-white/50">Affiche indisponible</span>}
+            <MediaPoster src={image} title={title} className="h-full w-full object-cover" />
         </button>
         <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
             <div>
@@ -181,21 +182,14 @@ const activityIcon = {
     media_added: '＋', media_interacted: '★', availability: '↗', rental: '⇩', notification: '•',
 };
 
-function DashboardSkeleton({ isDarkMode }) {
-    return <div className="space-y-10" aria-label="Chargement du dashboard">
-        {[['CONTINUER', 'Continuer à regarder'], ['POUR TOI', 'Pour toi']].map(([eyebrow, title]) => <section key={title}><SectionHeading eyebrow={eyebrow} title={title} isDarkMode={isDarkMode} /><div className="flex gap-3 overflow-hidden"><div className="h-40 min-w-[230px] flex-1 animate-pulse rounded-xl bg-current/10" /><div className="hidden h-40 min-w-[230px] flex-1 animate-pulse rounded-xl bg-current/10 sm:block" /></div></section>)}
-    </div>;
-}
-
 export default function DashboardHome({
     data, isDarkMode, loading, error, onRetry, onOpenMedia, onResume,
     onAddWatchlist, onWhyRecommendation, onOpenLibrary, onOpenRecommendations, onOpenTMDBDetails,
     onCancelRequest, cancellingRequest, isAdmin = false,
-    rentals = [], maxActiveRentals = 5, maxQueuedRentals = 10, medias = [], onKeepRental, onCancelRental, onRentFilm,
+    rentals = [], maxActiveRentals = 5, maxQueuedRentals = 10, medias = [], libraryStates = {}, libraryStatesLoaded = false, onKeepRental, onCancelRental, onRentFilm,
 }) {
     const [selectedRequest, setSelectedRequest] = useState(null);
     const [showRequestsManager, setShowRequestsManager] = useState(false);
-    if (loading && !data) return <DashboardSkeleton isDarkMode={isDarkMode} />;
     if (error && !data) return <div className={`rounded-2xl border p-10 text-center ${panelClass(isDarkMode)}`}><p className="text-sm">{error}</p><button type="button" onClick={onRetry} className="mt-4 rounded-lg bg-[#635bff] px-4 py-2 text-xs font-semibold text-white">Réessayer</button></div>;
 
     const dashboard = data || {continue_watching: [], recommendations: [], activity: [], availability: []};
@@ -208,19 +202,39 @@ export default function DashboardHome({
     const visibleRentals = rentals.filter((rental) => isActiveRental(rental) || rental.status === 'kept');
     const activeRentalCount = countRentalsInUse(rentals);
     const queuedRentalCount = countQueuedRentals(rentals);
+    const availableMedia = medias
+        .filter((media) => libraryStates[media.id]?.ready)
+        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        .slice(0, 10);
     return <div className="series-portal space-y-12">
         <h1 className="sr-only">Accueil</h1>
-        <section>
+        {continueWatching.length > 0 && <section>
             <SectionHeading eyebrow="REPRENDRE" title="Continuer à regarder" action="Voir ma bibliothèque" onAction={onOpenLibrary} isDarkMode={isDarkMode} />
-            {continueWatching.length ? <div className="flex gap-3 overflow-x-auto pb-3 snap-x snap-mandatory" aria-label="Reprises en cours">{continueWatching.map((item) => <ContinueCard key={`${item.jellyfin_id}-${item.media_id || item.title}`} item={item} isDarkMode={isDarkMode} onOpenMedia={onOpenMedia} onResume={onResume} />)}</div> : <div className={`rounded-2xl border p-8 ${panelClass(isDarkMode)}`}><p className="text-sm font-semibold">Aucun programme en cours.</p><p className="mt-1 text-xs opacity-75">Commence un film ou une série depuis ta bibliothèque, et ta reprise apparaîtra ici.</p><button type="button" onClick={onOpenLibrary} className="mt-4 rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff]">Explorer la bibliothèque</button></div>}
+            <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-3" aria-label="Reprises en cours">
+                {continueWatching.map((item) => <ContinueCard key={item.jellyfin_id + "-" + (item.media_id || item.title)} item={item} isDarkMode={isDarkMode} onOpenMedia={onOpenMedia} onResume={onResume} />)}
+            </div>
+        </section>}
+
+        <section>
+            <SectionHeading eyebrow="À REGARDER" title="Dans ta bibliothèque" action="Tout parcourir" onAction={onOpenLibrary} isDarkMode={isDarkMode} />
+            {availableMedia.length ? <div className="dashboard-scroll flex gap-3 overflow-x-auto pb-3" aria-label="Titres disponibles">
+                {availableMedia.map((media) => <button key={media.id} type="button" onClick={() => onOpenMedia(media)} className={"group w-36 shrink-0 overflow-hidden rounded-xl border text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#635bff]/60 sm:w-40 " + panelClass(isDarkMode)}>
+                    <div className="aspect-[2/3] overflow-hidden bg-slate-900"><MediaPoster src={posterUrl(media.poster)} title={media.title} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /></div>
+                    <span className="block truncate px-3 pt-2.5 text-xs font-semibold">{media.title}</span>
+                    <span className="block px-3 pb-3 pt-1 text-[11px] text-emerald-600 dark:text-emerald-400">Disponible</span>
+                </button>)}
+            </div> : <div className={"flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 " + panelClass(isDarkMode)}>
+                <p className="text-sm">{loading || !libraryStatesLoaded ? "Chargement de la bibliothèque…" : "Ta bibliothèque est prête à explorer."}</p>
+                <button type="button" onClick={onOpenLibrary} className="rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff]">Parcourir les titres</button>
+            </div>}
         </section>
 
         {!isAdmin && <section>
             <SectionHeading eyebrow={`LOCATIONS · ${activeRentalCount}/${maxActiveRentals}${queuedRentalCount ? ` · ${queuedRentalCount}/${maxQueuedRentals} EN ATTENTE` : ''}`} title="Mes locations" action="Louer un film" onAction={onRentFilm} isDarkMode={isDarkMode} />
             {visibleRentals.length ? <div className="flex gap-3 overflow-x-auto pb-3" aria-label="Mes locations">{visibleRentals.map((rental) => <RentalCard key={rental.id} rental={rental} media={mediaById[rental.media_id]} isDarkMode={isDarkMode} onOpenMedia={onOpenMedia} onKeepRental={onKeepRental} onCancelRental={onCancelRental} />)}</div> : <div className={`rounded-2xl border p-6 ${panelClass(isDarkMode)}`}>
                 <p className="text-sm font-semibold">Aucune location en cours.</p>
-                <p className="mt-1 text-xs opacity-75">Loue jusqu’à {maxActiveRentals} films à la fois, et mets-en jusqu’à {maxQueuedRentals} en file d’attente s’ils ne sont pas encore trouvables. Chaque location dure 21 jours (7 jours après la première lecture), et tu peux demander à garder un film définitivement.</p>
-                <button type="button" onClick={onRentFilm} className="mt-4 rounded-lg bg-[#635bff] px-3 py-2 text-xs font-semibold text-white">Louer un film</button>
+                <p className="mt-1 text-xs opacity-75">Tes demandes et locations apparaîtront ici.</p>
+                <button type="button" onClick={onRentFilm} className="mt-3 rounded-lg bg-[#635bff] px-3 py-2 text-xs font-semibold text-white">Découvrir les films à louer</button>
             </div>}
         </section>}
 

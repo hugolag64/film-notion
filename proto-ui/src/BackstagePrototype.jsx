@@ -2,6 +2,7 @@ import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react'
 import AccountPanel from './AccountPanel';
 import AdminCenter from './components/AdminCenter';
 import Icon from './components/Icon';
+import MediaPoster from './components/MediaPoster';
 import RecommendationFlow from './components/RecommendationFlow';
 import FilmDetailView from './components/FilmDetailView';
 import DashboardHome from './components/DashboardHome';
@@ -10,10 +11,11 @@ import NotificationBell from './components/NotificationBell';
 import ChatDock from './components/ChatDock';
 import JournalView from './components/JournalView';
 import ListsView from './components/ListsView';
+import MyWatchlistView from './components/MyWatchlistView';
 import SeenDialog from './components/SeenDialog';
 import useLayer from './useLayer';
 import { useAuth } from './auth-context';
-import { fetchPlaybackHealth, fetchMedias, updateMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, fetchMediaServerActivity, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
+import { fetchPlaybackHealth, fetchMedias, updateMedia, updatePersonalMedia, searchTMDB, searchTMDBPerson, relinkTMDB, createMediaFromTMDB, searchTMDBTV, createSeriesFromTMDB, fetchSeriesEpisodes, updateEpisode, updateSeasonWatched, refreshSeriesFromTMDB, fetchAvailability, fetchJellyfinPlaybackTarget, fetchMediaServerOptions, fetchMediaServerStatus, requestAcquisition, fetchRentals, requestRentalKeep, cancelRental, syncMediaServer, syncPlayback, fetchLibraryAvailability, fetchTMDBRating, fetchTMDBMovieDetails, fetchTMDBTVDetails, fetchDashboard, addRecommendationToWatchlist, createSeerrRequest, cancelSeerrRequest, createJournalEntry } from './api';
 import { collectionOf, documentaryResults, enRouteBadge, filterAndSortMovies, filterOptions, inCollection, isLibraryMedia, libraryPlacement, normalizeStatus, mediaPath, parseMediaPath, sameShelf, searchLibrary, tmdbSearchEntries } from './library';
 
 // Read once, before anything changes the address bar.
@@ -56,34 +58,14 @@ const StarIcon = ({ fillRatio = 0, size = 20, isDarkMode = false }) => {
     );
 };
 
-function PosterImage({src, title, className = ''}) {
-    const [failed, setFailed] = useState(false);
-
-    useEffect(() => setFailed(false), [src]);
-
-    if (failed || !src) {
-        return (
-            <div
-                role="img"
-                aria-label={`Affiche indisponible pour ${title}`}
-                className={`flex items-center justify-center bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 text-white/70 ${className}`}
-            >
-                <Icon name="film" className="h-7 w-7 opacity-60" />
-            </div>
-        );
+const readThemePreference = () => {
+    try {
+        const stored = window.localStorage.getItem('backstage.theme');
+        return ['system', 'light', 'dark'].includes(stored) ? stored : 'system';
+    } catch {
+        return 'system';
     }
-
-    return (
-        <img
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setFailed(true)}
-            className={className}
-        />
-    );
-}
+};
 
 // Fallback initial data if API is offline
 const INITIAL_MOVIES = [];
@@ -221,6 +203,8 @@ export default function BackstagePrototype() {
     const [dashboardData, setDashboardData] = useState(null);
     const [dashboardLoading, setDashboardLoading] = useState(true);
     const [dashboardError, setDashboardError] = useState(null);
+    const dashboardLoadRequest = useRef(0);
+    const rentalsLoadRequest = useRef(0);
     const [collection, setCollection] = useState('Films');
     // Documentaires only: 'all' | 'single' | 'series'.
     const [docFilter, setDocFilter] = useState('all');
@@ -256,7 +240,9 @@ export default function BackstagePrototype() {
     const episodeIntents = useRef(new Map());
     const [searchQuery, setSearchQuery] = useState('');
     const [headerSearchResults, setHeaderSearchResults] = useState([]);
+    const [headerSearchFor, setHeaderSearchFor] = useState('');
     const [headerSearchTotal, setHeaderSearchTotal] = useState({count: 0, total: 0, collection: 'Films'});
+    const [headerSearchScope, setHeaderSearchScope] = useState('all');
     const [headerSearchLoading, setHeaderSearchLoading] = useState(false);
     const [headerSearchOpen, setHeaderSearchOpen] = useState(false);
     // Below the lg breakpoint the search field lives in a second header row,
@@ -264,6 +250,7 @@ export default function BackstagePrototype() {
     const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
     const mobileSearchInputRef = useRef(null);
     const headerSearchRequest = useRef(0);
+    const tmdbPreviewRequest = useRef(0);
     const [filters, setFilters] = useState({ genre: '', director: '', status: '', support: '' });
     const [sort, setSort] = useState({ key: 'createdAt', direction: 'desc' });
     const [showAddDialog, setShowAddDialog] = useState(false);
@@ -285,13 +272,14 @@ export default function BackstagePrototype() {
     const [mediaServerError, setMediaServerError] = useState(null);
     const [mediaServerOptions, setMediaServerOptions] = useState(null);
     const [showAcquisitionModal, setShowAcquisitionModal] = useState(false);
-    const [availabilityByMedia, setAvailabilityByMedia] = useState({});
     const [availableMediaIds, setAvailableMediaIds] = useState(() => new Set());
     const [onlyAvailable, setOnlyAvailable] = useState(false);
     const [onlyMine, setOnlyMine] = useState(false);
     const [libraryStates, setLibraryStates] = useState({});
     const [libraryStatesLoaded, setLibraryStatesLoaded] = useState(false);
     const [libraryStatesError, setLibraryStatesError] = useState(null);
+    const mediaLoadRequest = useRef(0);
+    const availabilityLoadRequest = useRef(0);
     const [rentalsByMedia, setRentalsByMedia] = useState({});
     const [rentals, setRentals] = useState([]);
     const [maxActiveRentals, setMaxActiveRentals] = useState(DEFAULT_MAX_ACTIVE_RENTALS);
@@ -302,16 +290,38 @@ export default function BackstagePrototype() {
     const [actorSuggestions, setActorSuggestions] = useState([]);
     const [actorSearchLoading, setActorSearchLoading] = useState(false);
     const [acquisitionForm, setAcquisitionForm] = useState({ quality_profile_id: '', language_profile_id: '', root_folder: '', monitor: 'all' });
-    const [isDarkMode, setIsDarkMode] = useState(false); // Theme toggle state
+    const [themeMode, setThemeMode] = useState(readThemePreference);
+    const [systemDarkMode, setSystemDarkMode] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches || false);
+    const isDarkMode = themeMode === 'dark' || (themeMode === 'system' && systemDarkMode);
     const [showAccountPanel, setShowAccountPanel] = useState(false);
     const [chatOpenSignal, setChatOpenSignal] = useState(0);
     const [showAdminCenter, setShowAdminCenter] = useState(false);
     const [playbackHealth, setPlaybackHealth] = useState('unknown');
     const [showRecommendationFlow, setShowRecommendationFlow] = useState(false);
     const [tmdbPreview, setTMDBPreview] = useState({open: false, loading: false, movie: null, recommendation: null, error: null});
+    const tmdbPreviewId = useRef(null);
     const [tmdbWatchlistBusy, setTMDBWatchlistBusy] = useState(false);
     const [seerrRequestBusy, setSeerrRequestBusy] = useState(false);
     const [cancellingRequest, setCancellingRequest] = useState(null);
+
+    useEffect(() => {
+        const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+        if (!media) return undefined;
+        const update = () => setSystemDarkMode(media.matches);
+        update();
+        media.addEventListener?.('change', update);
+        return () => media.removeEventListener?.('change', update);
+    }, []);
+
+    useEffect(() => {
+        document.documentElement.classList.toggle('dark', isDarkMode);
+        document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
+        try {
+            window.localStorage.setItem('backstage.theme', themeMode);
+        } catch {
+            // The chosen theme still applies for this session when storage is unavailable.
+        }
+    }, [isDarkMode, themeMode]);
 
     // TMDB Relink Modal State
     const [showRelinkModal, setShowRelinkModal] = useState(false);
@@ -322,16 +332,19 @@ export default function BackstagePrototype() {
     const [tmdbError, setTmdbError] = useState(null);
 
     const loadDashboard = async () => {
+        const requestId = ++dashboardLoadRequest.current;
         try {
             setDashboardLoading(true);
             const data = await fetchDashboard();
+            if (requestId !== dashboardLoadRequest.current) return;
             setDashboardData(data);
             setDashboardError(null);
         } catch (error) {
+            if (requestId !== dashboardLoadRequest.current) return;
             console.error('Erreur de chargement du dashboard:', error);
             setDashboardError(error.message || 'Dashboard indisponible.');
         } finally {
-            setDashboardLoading(false);
+            if (requestId === dashboardLoadRequest.current) setDashboardLoading(false);
         }
     };
 
@@ -408,13 +421,20 @@ export default function BackstagePrototype() {
         return () => { cancelled = true; };
     }, [selectedMovieId]);
 
-    const loadRentals = () => fetchRentals().then((result) => {
-        const nextRentals = result.rentals || [];
-        setRentals(nextRentals);
-        setRentalsByMedia(indexRentalsByMedia(nextRentals));
-        if (result.max_active_rentals) setMaxActiveRentals(result.max_active_rentals);
-        if (result.max_queued_rentals) setMaxQueuedRentals(result.max_queued_rentals);
-    }).catch(() => {});
+    const loadRentals = async () => {
+        const requestId = ++rentalsLoadRequest.current;
+        try {
+            const result = await fetchRentals();
+            if (requestId !== rentalsLoadRequest.current) return;
+            const nextRentals = result.rentals || [];
+            setRentals(nextRentals);
+            setRentalsByMedia(indexRentalsByMedia(nextRentals));
+            if (result.max_active_rentals) setMaxActiveRentals(result.max_active_rentals);
+            if (result.max_queued_rentals) setMaxQueuedRentals(result.max_queued_rentals);
+        } catch {
+            // Keep the last known rental state if a background refresh fails.
+        }
+    };
 
     const openJellyfinPlayer = (mediaId, seasonNumber, episodeNumber) => {
         if (!mediaId) return;
@@ -474,8 +494,8 @@ export default function BackstagePrototype() {
         }).catch((error) => {
             cleanup();
             if (!playerWindow.closed) playerWindow.close();
-            const unreachable = 'Le lecteur ne répond pas pour le moment. Réessaie dans quelques minutes, ou préviens l’administrateur.';
-            showToast(error.name === 'AbortError' || !isAdmin ? unreachable : (error.message || unreachable), 'error');
+            const unreachable = 'Le lecteur ne répond pas pour le moment. Réessaie dans quelques minutes.';
+            showToast(error.name === 'AbortError' ? unreachable : (error.message || unreachable), 'error');
         });
     };
 
@@ -735,62 +755,57 @@ export default function BackstagePrototype() {
 
     // Load real movies from Python FastAPI backend
     const loadRealMedias = async () => {
+        const requestId = ++mediaLoadRequest.current;
         try {
             setLoading(true);
             const data = await fetchMedias();
+            if (requestId !== mediaLoadRequest.current) return;
             const mapped = (data || []).map(mapMediaToMovie).filter(Boolean);
-
             setMovies(mapped);
             setError(null);
             const link = pendingDeepLink.current;
             if (link) {
                 pendingDeepLink.current = null;
                 const target = mapped.find((media) => media.id === link.id);
-                if (!target) showToast('Ce titre n’est plus dans la bibliothèque.', 'info');
+                if (!target) showToast('Ce titre ne figure plus dans le catalogue.', 'info');
                 else {
-                    changeCollection(collectionOf(target));
+                    setCollection(collectionOf(target));
                     if (target.type === 'Série') openSeries(target);
                     else openMovie(target);
                 }
             }
-        } catch (err) {
-            console.error('Erreur de chargement des médias:', err);
+        } catch (error) {
+            if (requestId !== mediaLoadRequest.current) return;
+            console.error('Erreur de chargement des médias:', error);
             setError('La bibliothèque n’a pas pu être chargée. Vérifie ta connexion, puis réessaie.');
         } finally {
-            setLoading(false);
+            if (requestId === mediaLoadRequest.current) setLoading(false);
         }
     };
 
-    const refreshAvailabilityByMedia = async () => {
-        if (user?.role !== 'admin') return;
+    const refreshAvailableMediaIds = async () => {
+        const requestId = ++availabilityLoadRequest.current;
         try {
-            const activity = await fetchMediaServerActivity();
-            const items = activity.items || [];
-            setAvailabilityByMedia(Object.fromEntries(items.map(item => [item.media_id, item])));
-        } catch {
-            setAvailabilityByMedia({});
-        }
-    };
-
-    const refreshAvailableMediaIds = () => fetchLibraryAvailability()
-        .then(({mediaIds, states}) => {
+            const {mediaIds, states} = await fetchLibraryAvailability();
+            if (requestId !== availabilityLoadRequest.current) return;
             setAvailableMediaIds(new Set(mediaIds));
             setLibraryStates(states);
             setLibraryStatesLoaded(true);
             setLibraryStatesError(null);
-        })
-        .catch((error) => {
-            setLibraryStatesError(error?.message || 'État du serveur indisponible.');
-        });
+        } catch (error) {
+            if (requestId === availabilityLoadRequest.current) {
+                setLibraryStatesError(error?.message || 'État du serveur indisponible.');
+            }
+        }
+    };
 
     const refreshLibraryState = async ({sync = false} = {}) => {
         await loadRealMedias();
-        await Promise.all([refreshAvailabilityByMedia(), refreshAvailableMediaIds()]);
+        await refreshAvailableMediaIds();
         if (sync && user?.role === 'admin') {
             syncMediaServer()
                 .then(async () => {
                     await loadRealMedias();
-                    await refreshAvailabilityByMedia();
                 })
                 .catch((error) => {
                     console.error('Erreur de synchronisation du serveur:', error);
@@ -866,22 +881,38 @@ export default function BackstagePrototype() {
         const local = movies.find((movie) => movie.id === media.id);
         const resolved = local || (media.poster ? media : mapMediaToMovie(media));
         if (!resolved) return;
-        changeCollection(collectionOf(resolved));
+        setCollection(collectionOf(resolved));
         if (resolved.type === 'Série') openSeries(resolved);
         else openMovie(resolved);
     };
 
-    const resumeDashboardItem = (item) => {
-        const media = item.media;
-        const local = movies.find((movie) => movie.id === media?.id);
-        const availability = media?.id ? availabilityByMedia[media.id] : null;
-        if (local && availability?.jellyfin_id) {
-            setMediaAvailability({availability});
-            openJellyfinPlayer(local.id);
+    const openNotificationMedia = async (notification) => {
+        let media = movies.find((item) => item.id === notification.media_id);
+        if (!media) {
+            try {
+                const current = await fetchMedias();
+                const rawMedia = current.find((item) => item.id === notification.media_id);
+                media = rawMedia ? mapMediaToMovie(rawMedia) : null;
+            } catch {
+                media = null;
+            }
+        }
+        if (!media) {
+            showToast('Ce titre ne figure plus dans le catalogue.', 'info');
             return;
         }
+        setActiveView('library');
         openDashboardMedia(media);
-        showToast('La lecture directe sera disponible après la synchronisation du serveur.', 'error');
+    };
+
+    const resumeDashboardItem = (item) => {
+        const media = item.media;
+        const mediaId = media?.id || item.media_id;
+        if (!mediaId) {
+            showToast('Cette reprise ne correspond plus à un média disponible.', 'error');
+            return;
+        }
+        openJellyfinPlayer(mediaId, item.season_number, item.episode_number);
     };
 
     const addDashboardRecommendationToWatchlist = async (recommendation) => {
@@ -889,7 +920,7 @@ export default function BackstagePrototype() {
             setTMDBWatchlistBusy(true);
             await addRecommendationToWatchlist(recommendation.tmdb_id);
             await Promise.all([loadRealMedias(), loadDashboard()]);
-            setTMDBPreview((current) => ({...current, open: false}));
+            closeTMDBPreview(recommendation.tmdb_id);
             showToast(`« ${recommendation.title} » a été ajouté à ta watchlist.`);
         } catch (error) {
             showToast(error.message || 'Ajout à la watchlist impossible.', 'error');
@@ -899,50 +930,68 @@ export default function BackstagePrototype() {
     };
 
     const openTMDBPreview = async (recommendation) => {
+        const requestId = ++tmdbPreviewRequest.current;
+        tmdbPreviewId.current = recommendation.tmdb_id;
         setTMDBPreview({open: true, loading: true, movie: null, recommendation, error: null});
         try {
-            const movie = await fetchTMDBMovieDetails(recommendation.tmdb_id);
-            setTMDBPreview({open: true, loading: false, movie, recommendation, error: null});
+            const movie = recommendation.media_type === 'tv'
+                ? await fetchTMDBTVDetails(recommendation.tmdb_id)
+                : await fetchTMDBMovieDetails(recommendation.tmdb_id);
+            if (requestId === tmdbPreviewRequest.current) {
+                setTMDBPreview({open: true, loading: false, movie, recommendation, error: null});
+            }
         } catch (error) {
-            setTMDBPreview({open: true, loading: false, movie: null, recommendation, error: error.message || 'Fiche TMDB indisponible.'});
+            if (requestId === tmdbPreviewRequest.current) {
+                setTMDBPreview({open: true, loading: false, movie: null, recommendation, error: error.message || 'Fiche TMDB indisponible.'});
+            }
         }
+    };
+
+    const closeTMDBPreview = (expectedTmdbId) => {
+        if (expectedTmdbId && tmdbPreviewId.current !== expectedTmdbId) return;
+        tmdbPreviewRequest.current += 1;
+        tmdbPreviewId.current = null;
+        setTMDBPreview((current) => ({...current, open: false}));
     };
 
     // Keeps the query: the library grid filters on it with the same search.
     const showAllSearchResults = () => {
+        if (headerSearchFor !== searchQuery.trim()) return;
         const query = searchQuery;
         setHeaderSearchOpen(false);
         setMobileSearchOpen(false);
         setActiveView('library');
-        changeCollection(headerSearchTotal.collection);
+        setCollection(headerSearchTotal.collection);
         setSearchQuery(query);
     };
 
     const openHeaderSearchResult = (result) => {
+        if (headerSearchFor !== searchQuery.trim()) return;
         setHeaderSearchOpen(false);
         setMobileSearchOpen(false);
         setSearchQuery('');
         if (result.source === 'library') {
-            changeCollection(collectionOf(result.media));
+            setCollection(collectionOf(result.media));
             setActiveView('library');
             if (result.media.type === 'Série') openSeries(result.media);
             else openMovie(result.media);
             return;
         }
-        if (isAdmin) {
+        if (isAdmin && result.media_type !== 'tv') {
             prepareSeerrFilmRequest({tmdb_id: result.tmdb_id, title: result.title});
             return;
         }
-        openTMDBPreview({tmdb_id: result.tmdb_id, title: result.title});
+        openTMDBPreview(result);
     };
 
     const requestRecommendationOnSeerr = async (recommendation) => {
         if (!recommendation?.tmdb_id) return;
         try {
             setSeerrRequestBusy(true);
-            const result = await createSeerrRequest(recommendation.tmdb_id, 'movie');
+            const mediaType = recommendation.media_type === 'tv' ? 'tv' : 'movie';
+            const result = await createSeerrRequest(recommendation.tmdb_id, mediaType);
             await Promise.all([loadDashboard(), isAdmin ? null : loadRentals(), isAdmin ? null : loadRealMedias()]);
-            setTMDBPreview((current) => ({...current, open: false}));
+            closeTMDBPreview(recommendation.tmdb_id);
             showToast(isAdmin
                 ? (result?.already_requested
                     ? `« ${recommendation.title} » est déjà demandé ou disponible : pas de doublon.`
@@ -1001,42 +1050,96 @@ export default function BackstagePrototype() {
         const requestId = ++headerSearchRequest.current;
         if (query.length < 2) {
             setHeaderSearchResults([]);
+            setHeaderSearchFor('');
             setHeaderSearchLoading(false);
             return undefined;
         }
+
+        const scopeCollection = {
+            films: 'Films',
+            series: 'Séries',
+            docs: 'Documentaires',
+        }[headerSearchScope];
+        const inScope = (media) => !scopeCollection || inCollection(media, scopeCollection);
+        const readyMedia = movies.filter((media) => isLibraryMedia(media, libraryStates) && libraryStates[media.id]?.ready && inScope(media));
+        const enRouteMedia = movies.filter((media) => isLibraryMedia(media, libraryStates)
+            && !libraryStates[media.id]?.ready && libraryStates[media.id]?.state !== 'error' && inScope(media));
+        const failedMedia = movies.filter((media) => libraryStates[media.id]?.state === 'error' && inScope(media));
+        const personalMedia = movies.filter((media) => (media.isWatchlist || media.isFavorite)
+            && !isLibraryMedia(media, libraryStates) && inScope(media));
+        const groupedLocal = [
+            ...searchLibrary(readyMedia, query).map((media) => ({media, group: 'available', groupLabel: 'A regarder'})),
+            ...searchLibrary(enRouteMedia, query).map((media) => ({media, group: 'enroute', groupLabel: 'En route'})),
+            ...searchLibrary(failedMedia, query).map((media) => ({media, group: 'request', groupLabel: 'A demander'})),
+            ...searchLibrary(personalMedia, query).map((media) => ({media, group: 'watchlist', groupLabel: 'Ma liste'})),
+        ];
+        const localResults = groupedLocal.slice(0, 8).map(({media, group, groupLabel}) => ({
+            source: 'library', media, title: media.title, year: media.year,
+            poster: media.poster, group, groupLabel,
+        }));
+        const currentCollectionMatches = searchLibrary(
+            filteredMovies.filter(inScope),
+            query,
+        );
+        setHeaderSearchTotal({
+            count: currentCollectionMatches.length,
+            total: currentCollectionMatches.length,
+            collection: scopeCollection || collection,
+        });
+        setHeaderSearchResults(localResults);
+        setHeaderSearchFor(query);
+        setHeaderSearchLoading(true);
+
         const timer = window.setTimeout(async () => {
-            setHeaderSearchLoading(true);
-            try {
-                const results = collection === 'Séries' ? [] : await searchTMDB(query);
-                if (requestId === headerSearchRequest.current) {
-                    const allLibraryMatches = searchLibrary(filteredMovies, query);
-                    setHeaderSearchTotal({count: allLibraryMatches.length, total: allLibraryMatches.length, collection});
-                    const libraryMatches = allLibraryMatches
-                        .slice(0, 5)
-                        .map((media) => ({source: 'library', media, title: media.title, year: media.year, poster: media.poster}));
-                    const shownIds = new Set(libraryMatches.map((item) => item.media.tmdbId).filter(Boolean));
-                    // Titles never linked to TMDB can only be recognised by name.
-                    const unlinkedTitles = new Set(libraryMatches.filter((item) => !item.media.tmdbId).map((item) => item.title.toLocaleLowerCase()));
-                    const candidates = (collection === 'Documentaires' ? documentaryResults(results) : results || [])
-                        .filter((item) => !unlinkedTitles.has(String(item.title).toLocaleLowerCase()));
-                    const ownedFilms = movies.filter((movie) => movie.type === 'Film' && isLibraryMedia(movie, libraryStates));
-                    const tmdbMatches = tmdbSearchEntries(candidates, shownIds, ownedFilms).slice(0, 5);
-                    setHeaderSearchResults([...libraryMatches, ...tmdbMatches]);
-                }
-            } catch {
-                if (requestId === headerSearchRequest.current) {
-                    // TMDB down: library results still deserve to be shown.
-                    const allLibraryMatches = searchLibrary(filteredMovies, query);
-                    setHeaderSearchTotal({count: allLibraryMatches.length, total: allLibraryMatches.length, collection});
-                    setHeaderSearchResults(allLibraryMatches.slice(0, 5)
-                        .map((media) => ({source: 'library', media, title: media.title, year: media.year, poster: media.poster})));
-                }
-            } finally {
-                if (requestId === headerSearchRequest.current) setHeaderSearchLoading(false);
-            }
+            const shouldSearchMovies = headerSearchScope !== 'series';
+            const shouldSearchSeries = headerSearchScope === 'all' || headerSearchScope === 'series' || headerSearchScope === 'docs';
+            const [movieResponse, seriesResponse] = await Promise.allSettled([
+                shouldSearchMovies ? searchTMDB(query) : Promise.resolve([]),
+                shouldSearchSeries ? searchTMDBTV(query) : Promise.resolve([]),
+            ]);
+            if (requestId !== headerSearchRequest.current) return;
+
+            const shownIds = new Set(movies.filter((media) => isLibraryMedia(media, libraryStates)).map((item) => item.tmdbId).filter(Boolean));
+            const unlinkedTitles = new Set(localResults.filter((item) => !item.media.tmdbId).map((item) => item.title.toLocaleLowerCase()));
+            const movieResults = movieResponse.status === 'fulfilled' ? movieResponse.value || [] : [];
+            const seriesResults = seriesResponse.status === 'fulfilled' ? seriesResponse.value || [] : [];
+            const movieCandidates = (headerSearchScope === 'docs' ? documentaryResults(movieResults) : movieResults)
+                .filter((item) => !unlinkedTitles.has(String(item.title).toLocaleLowerCase()));
+            const ownedFilms = movies.filter((media) => media.type === 'Film' && isLibraryMedia(media, libraryStates));
+            const tmdbMovieMatches = tmdbSearchEntries(movieCandidates, shownIds, ownedFilms)
+                .slice(0, 5)
+                .map((item) => ({...item, group: 'request', groupLabel: 'A demander', media_type: 'movie'}));
+
+            const localSeries = new Map(movies.filter((media) => media.type === 'Série' && media.tmdbId).map((media) => [media.tmdbId, media]));
+            const localIds = new Set(localResults.map((item) => item.media.id));
+            const tmdbSeriesMatches = (headerSearchScope === 'docs' ? documentaryResults(seriesResults) : seriesResults)
+                .filter((item) => !shownIds.has(item.tmdb_id))
+                .map((item) => {
+                    const local = localSeries.get(item.tmdb_id);
+                    if (local) {
+                        if (localIds.has(local.id)) return null;
+                        const ready = Boolean(libraryStates[local.id]?.ready);
+                        return {
+                            source: 'library', media: local, title: local.title,
+                            year: local.year, poster: local.poster,
+                            group: ready ? 'available' : 'enroute',
+                            groupLabel: ready ? 'A regarder' : 'En route',
+                        };
+                    }
+                    return {
+                        ...item, source: 'tmdb', media_type: 'tv',
+                        poster: item.poster_url, year: item.release_date?.slice(0, 4),
+                        group: 'request', groupLabel: 'A demander',
+                    };
+                })
+                .filter(Boolean)
+                .slice(0, 5);
+            setHeaderSearchResults([...localResults, ...tmdbMovieMatches, ...tmdbSeriesMatches]);
+            setHeaderSearchFor(query);
+            setHeaderSearchLoading(false);
         }, 300);
         return () => window.clearTimeout(timer);
-    }, [searchQuery, filteredMovies, collection, movies, libraryStates]);
+    }, [searchQuery, filteredMovies, collection, movies, libraryStates, headerSearchScope]);
 
     // Toggle Favorite
     const toggleFavorite = async (id, e) => {
@@ -1573,8 +1676,8 @@ export default function BackstagePrototype() {
                     <div className={`${mobileSearchOpen ? 'flex' : 'hidden'} order-last basis-full items-center pb-3 lg:order-none lg:flex lg:basis-auto lg:min-w-0 lg:justify-self-center lg:gap-3 lg:pb-0 2xl:gap-5`}>
                     <nav className="hidden shrink-0 lg:block" aria-label="Navigation principale">
                         <div className={`flex items-center gap-3 whitespace-nowrap text-sm font-semibold 2xl:gap-6 ${isDarkMode ? 'text-white/60' : 'text-[#425466]'}`}>
-                            {[['dashboard', 'Accueil'], ['library', 'Films'], ['library', 'Séries'], ['library', 'Documentaires'], ['journal', 'Journal'], ['lists', 'Listes']].map(([view, label]) => {
-                                const selected = view === 'library' ? activeView === 'library' && collection === label : activeView === view;
+                            {[['dashboard', 'Accueil'], ['library', 'Films'], ['library', 'Séries'], ['library', 'Documentaires'], ['journal', 'Carnet']].map(([view, label]) => {
+                                const selected = view === 'library' ? activeView === 'library' && collection === label : view === 'journal' ? activeView === 'journal' || activeView === 'lists' || activeView === 'watchlist' : activeView === view;
                                 return <button key={label} type="button" onClick={() => view === 'library' ? (setActiveView('library'), changeCollection(label)) : setActiveView(view)} className={`border-b-2 px-1 pb-2 pt-2 transition-all ${selected ? 'border-b-2 border-[#635bff] text-[#635bff]' : 'border-transparent hover:border-[#635bff]/40 hover:text-[#635bff]'}`}>
                                     {label}
                                 </button>;
@@ -1585,14 +1688,23 @@ export default function BackstagePrototype() {
                             <input
                                 ref={mobileSearchInputRef}
                                 type="search"
-                                aria-label={collection === 'Documentaires' ? 'Rechercher un documentaire' : collection === 'Séries' ? 'Rechercher une série' : 'Rechercher un film'}
-                                placeholder={collection === 'Documentaires' ? 'Documentaire, réalisateur…' : collection === 'Séries' ? 'Série, créateur…' : 'Film, réalisateur…'}
+                                aria-label="Rechercher dans les films, series et documentaires"
+                                placeholder="Film, serie, documentaire..."
                                 value={searchQuery}
                                 onFocus={() => setHeaderSearchOpen(true)}
-                                onChange={(e) => { setSearchQuery(e.target.value); setHeaderSearchOpen(true); }}
+                                onChange={(e) => {
+                                    headerSearchRequest.current += 1;
+                                    setHeaderSearchResults([]);
+                                    setHeaderSearchFor('');
+                                    setHeaderSearchLoading(e.target.value.trim().length >= 2);
+                                    setSearchQuery(e.target.value);
+                                    setHeaderSearchOpen(true);
+                                }}
                                 onKeyDown={(event) => {
                                     if (event.key === 'Escape') { setHeaderSearchOpen(false); setMobileSearchOpen(false); }
-                                    if (event.key === 'Enter' && headerSearchResults[0]) openHeaderSearchResult(headerSearchResults[0]);
+                                    if (event.key === 'Enter' && headerSearchFor === searchQuery.trim() && headerSearchResults[0]) {
+                                        openHeaderSearchResult(headerSearchResults[0]);
+                                    }
                                 }}
                                 className={`w-full rounded-lg border px-3 py-2.5 text-base outline-none transition-all lg:py-2 lg:text-xs ${isDarkMode
                                     ? 'bg-white/5 border-white/15 focus:border-[#635bff] text-white placeholder-white/40'
@@ -1600,19 +1712,29 @@ export default function BackstagePrototype() {
                                     }`}
                             />
                             {headerSearchOpen && searchQuery.trim().length >= 2 && <div className={`absolute left-0 right-0 top-[calc(100%+8px)] z-50 max-h-[65vh] overflow-y-auto lg:min-w-[320px] rounded-xl border p-2 shadow-2xl ${isDarkMode ? 'border-white/10 bg-[#111318] text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>
-                                <p className="px-2 pb-1 pt-1 text-xs font-mono font-bold uppercase tracking-widest opacity-75">Résultats</p>
-                                {headerSearchLoading && <p className="px-2 py-3 text-xs opacity-75">Recherche en cours…</p>}
-                                {!headerSearchLoading && headerSearchResults.length === 0 && <p className="px-2 py-3 text-xs opacity-75">Aucun titre trouvé. Essaie un autre nom.</p>}
-                                {!headerSearchLoading && headerSearchResults.filter((result) => result.source === 'library').map((result) => <button key={`${result.source}-${result.tmdb_id || result.media?.id}`} type="button" onClick={() => openHeaderSearchResult(result)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-[#635bff]/10">
-                                    <span className="h-12 w-8 shrink-0 overflow-hidden rounded bg-current/10">{(result.poster || result.poster_url) && <img src={result.poster || result.poster_url} alt="" className="h-full w-full object-cover" />}</span>
-                                    <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{result.title}</span><span className="mt-0.5 block text-xs opacity-75">{result.year || result.release_date?.slice(0, 4) || 'Année inconnue'} · {result.source === 'library' ? 'Dans ma bibliothèque' : (isAdmin ? 'Disponible sur TMDB' : 'Pas encore sur le serveur')}</span></span>
-                                </button>)}
-                                {!headerSearchLoading && headerSearchTotal.total > 5 && headerSearchTotal.count > 0 && <button type="button" onClick={showAllSearchResults} className="mt-1 w-full rounded-lg border border-[#635bff]/30 px-2 py-2 text-xs font-semibold text-[#635bff] transition hover:bg-[#635bff]/10">Voir les {headerSearchTotal.count} {headerSearchTotal.collection.toLocaleLowerCase()} dans la bibliothèque</button>}
-                                {!headerSearchLoading && headerSearchResults.filter((result) => result.source !== 'library').map((result) => <button key={`${result.source}-${result.tmdb_id || result.media?.id}`} type="button" onClick={() => openHeaderSearchResult(result)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-[#635bff]/10">
-                                    <span className="h-12 w-8 shrink-0 overflow-hidden rounded bg-current/10">{(result.poster || result.poster_url) && <img src={result.poster || result.poster_url} alt="" className="h-full w-full object-cover" />}</span>
-                                    <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{result.title}</span><span className="mt-0.5 block text-xs opacity-75">{result.year || result.release_date?.slice(0, 4) || 'Année inconnue'} · {result.source === 'library' ? 'Dans ma bibliothèque' : (isAdmin ? 'Disponible sur TMDB' : 'Pas encore sur le serveur')}</span></span>
-                                </button>)}
-                                {!headerSearchLoading && headerSearchResults.some((result) => result.source === 'tmdb') && <p className="px-2 pb-1 pt-2 text-xs opacity-75">{isAdmin ? 'Choisis un résultat TMDB pour ouvrir la demande de téléchargement.' : 'Un titre pas encore sur le serveur ? Ouvre-le pour le louer.'}</p>}
+                                <p className="px-2 pb-1 pt-1 text-xs font-mono font-bold uppercase tracking-widest opacity-75">Recherche globale</p>
+                                <div className="flex flex-wrap gap-1 px-2 pb-2">
+                                    {[['all', 'Tous'], ['films', 'Films'], ['series', 'Series'], ['docs', 'Docs']].map(([value, label]) => <button key={value} type="button" aria-pressed={headerSearchScope === value} onClick={() => setHeaderSearchScope(value)} className={"rounded-full border px-2.5 py-1 text-[10px] font-semibold transition " + (headerSearchScope === value ? "border-[#635bff] bg-[#635bff] text-white" : "border-current/15 opacity-70 hover:opacity-100")}>{label}</button>)}
+                                </div>
+                                {headerSearchLoading && <p className="px-2 py-2 text-[11px] text-[#635bff]">Recherche des autres titres...</p>}
+                                {!headerSearchLoading && headerSearchResults.length === 0 && <p className="px-2 py-3 text-xs opacity-75">Aucun titre trouve. Essaie un autre nom.</p>}
+                                {['available', 'enroute', 'watchlist', 'request'].map((group) => {
+                                    const results = headerSearchResults.filter((item) => item.group === group);
+                                    if (!results.length) return null;
+                                    const heading = group === 'available' ? 'A REGARDER' : group === 'enroute' ? 'EN ROUTE' : group === 'watchlist' ? 'MA LISTE' : 'A DEMANDER';
+                                    return <div key={group} className="mt-1">
+                                        <p className="px-2 pb-1 pt-2 text-[10px] font-mono font-bold uppercase tracking-widest opacity-60">{heading}</p>
+                                        {results.map((result) => <button key={result.source + "-" + (result.media?.id || result.tmdb_id)} type="button" onClick={() => openHeaderSearchResult(result)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-[#635bff]/10">
+                                            <span className="h-12 w-8 shrink-0 overflow-hidden rounded bg-current/10">{(result.poster || result.poster_url) && <img src={result.poster || result.poster_url} alt="" className="h-full w-full object-cover" />}</span>
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-xs font-semibold">{result.title}</span>
+                                                <span className="mt-0.5 block truncate text-xs opacity-75">{result.media?.type || (result.media_type === 'tv' ? 'Serie' : 'Film')} &middot; {result.groupLabel} &middot; {result.year || result.release_date?.slice(0, 4) || 'Annee inconnue'}</span>
+                                            </span>
+                                        </button>)}
+                                    </div>;
+                                })}
+                                {headerSearchTotal.total > 5 && headerSearchTotal.count > 0 && <button type="button" onClick={showAllSearchResults} className="mt-2 w-full rounded-lg border border-[#635bff]/30 px-2 py-2 text-xs font-semibold text-[#635bff] transition hover:bg-[#635bff]/10">Voir les {headerSearchTotal.count} resultats dans le catalogue</button>}
+                                {headerSearchResults.some((result) => result.source === 'tmdb') && <p className="px-2 pb-1 pt-2 text-xs opacity-75">{isAdmin ? 'Choisis un film pour préparer une demande ou une série pour l’ouvrir.' : 'Les séries sont disponibles quand elles sont présentes dans le catalogue.'}</p>}
                             </div>}
                         </div>
                     </div>
@@ -1642,7 +1764,7 @@ export default function BackstagePrototype() {
                         {user?.role === 'admin' && <button onClick={() => setShowAdminCenter(true)} className="hidden rounded-lg border border-[#635bff]/40 px-3 py-2 text-xs font-semibold text-[#635bff] lg:block" title="Ouvrir l’administration">
                             Administration
                         </button>}
-                        <NotificationBell isDarkMode={isDarkMode} />
+                        <NotificationBell isDarkMode={isDarkMode} onOpenNotification={openNotificationMedia} />
                         <button onClick={() => setShowAccountPanel(true)} className="flex h-11 items-center gap-2 rounded-lg border px-2 text-xs font-semibold lg:h-auto lg:px-2.5 lg:py-1.5" title="Ouvrir le compte" aria-label={`Ouvrir le compte de ${user?.display_name || 'l’utilisateur'}`}>
                             {user?.avatar_url
                                 ? <img src={user.avatar_url} alt="" className="h-7 w-7 rounded-full object-cover" />
@@ -1650,16 +1772,18 @@ export default function BackstagePrototype() {
                             <span className="hidden xl:inline">{user?.display_name || 'Compte'}</span>
                         </button>
                         <button
-                            onClick={() => setIsDarkMode(!isDarkMode)}
+                            onClick={() => setThemeMode(isDarkMode ? 'light' : 'dark')}
                             className={`flex h-11 w-11 items-center justify-center rounded-full border text-base transition-all lg:h-9 lg:w-9 ${isDarkMode
                                 ? 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
                                 : 'border-[#e3e8ee] bg-[#f6f9fc] text-[#425466] hover:bg-[#ebeef3]'
                                 }`}
-                            title="Changer de thème"
+                            title={themeMode === 'system' ? 'Thème réglé sur le système' : 'Changer de thème'}
                             aria-label={isDarkMode ? 'Activer le mode clair' : 'Activer le mode sombre'}
                         >
                             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />
+                                {isDarkMode
+                                    ? <><circle cx="12" cy="12" r="3.5" /><path strokeLinecap="round" d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" /></>
+                                    : <path strokeLinecap="round" strokeLinejoin="round" d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />}
                             </svg>
                         </button>
                     </div>
@@ -1677,7 +1801,7 @@ export default function BackstagePrototype() {
                         {key: 'films', label: 'Films', selected: activeView === 'library' && collection === 'Films', onClick: () => { setActiveView('library'); changeCollection('Films'); }, icon: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path strokeLinecap="round" d="M3.5 9h17M3.5 15h17M8 5v14M16 5v14" /></>},
                         {key: 'series', label: 'Séries', selected: activeView === 'library' && collection === 'Séries', onClick: () => { setActiveView('library'); changeCollection('Séries'); }, icon: <><rect x="3.5" y="6" width="17" height="12" rx="2" /><path strokeLinecap="round" strokeLinejoin="round" d="M9 21h6M8.5 2.5 12 6l3.5-3.5" /></>},
                         {key: 'docs', label: 'Docs', ariaLabel: 'Documentaires', selected: activeView === 'library' && collection === 'Documentaires', onClick: () => { setActiveView('library'); changeCollection('Documentaires'); }, icon: <><circle cx="12" cy="12" r="8.5" /><path strokeLinecap="round" strokeLinejoin="round" d="M3.5 12h17M12 3.5c2.5 2.4 3.7 5.2 3.7 8.5s-1.2 6.1-3.7 8.5c-2.5-2.4-3.7-5.2-3.7-8.5S9.5 5.9 12 3.5z" /></>},
-                        {key: 'carnet', label: 'Carnet', selected: activeView === 'journal' || activeView === 'lists', onClick: () => setActiveView('journal'), icon: <><path strokeLinecap="round" strokeLinejoin="round" d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z" /><path strokeLinecap="round" d="M6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></>},
+                        {key: 'carnet', label: 'Carnet', selected: activeView === 'journal' || activeView === 'lists' || activeView === 'watchlist', onClick: () => setActiveView('journal'), icon: <><path strokeLinecap="round" strokeLinejoin="round" d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z" /><path strokeLinecap="round" d="M6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></>},
                         {key: 'add', label: isAdmin ? 'Ajouter' : 'Louer', selected: showAddDialog, onClick: () => setShowAddDialog(true), icon: <><circle cx="12" cy="12" r="8.5" /><path strokeLinecap="round" d="M12 8v8M8 12h8" /></>},
                         ...(user?.role === 'admin' ? [{key: 'admin', label: 'Admin', selected: showAdminCenter, onClick: () => setShowAdminCenter(true), icon: <><circle cx="12" cy="12" r="3" /><path strokeLinecap="round" strokeLinejoin="round" d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>}] : []),
                     ].map((tab) => (
@@ -1696,7 +1820,12 @@ export default function BackstagePrototype() {
                 </div>
             </nav>
 
-            {showAccountPanel &&<AccountPanel isDarkMode={isDarkMode} onClose={() => setShowAccountPanel(false)} />}
+            {showAccountPanel && <AccountPanel
+                isDarkMode={isDarkMode}
+                themeMode={themeMode}
+                onThemeModeChange={setThemeMode}
+                onClose={() => setShowAccountPanel(false)}
+            />}
             <ChatDock isDarkMode={isDarkMode} onOpenFilm={openTMDBPreview} openSignal={chatOpenSignal} hideFabOnMobile={activeView === 'library'} />
             {seenDialogMovie && <SeenDialog movie={seenDialogMovie} isDarkMode={isDarkMode} onSave={saveLibrarySeen} onClose={() => setSeenDialogMovie(null)} />}
             {showAdminCenter && user?.role === 'admin' && <AdminCenter isDarkMode={isDarkMode} onClose={() => setShowAdminCenter(false)} onMediaChanged={refreshLibraryState} />}
@@ -1709,7 +1838,7 @@ export default function BackstagePrototype() {
                 error={tmdbPreview.error}
                 watchlistBusy={tmdbWatchlistBusy}
                 requestBusy={seerrRequestBusy}
-                onClose={() => setTMDBPreview((current) => ({...current, open: false}))}
+                onClose={closeTMDBPreview}
                 onAddWatchlist={addDashboardRecommendationToWatchlist}
                 onRequestSeerr={requestRecommendationOnSeerr}
                 isAdmin={user?.role === 'admin'}
@@ -1721,9 +1850,9 @@ export default function BackstagePrototype() {
 
                 {/* Main Content Area */}
                 <main id="contenu" tabIndex={-1} key={collection} className="series-portal flex-1 min-w-0 outline-none">
-                    {activeView === 'journal' || activeView === 'lists' ? <>
-                        <div role="tablist" aria-label="Carnet" className={`mb-5 inline-flex rounded-xl border p-1 text-sm font-semibold lg:hidden ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`}>
-                            {[['journal', 'Journal'], ['lists', 'Listes']].map(([view, label]) => <button
+                    {activeView === 'journal' || activeView === 'lists' || activeView === 'watchlist' ? <>
+                        <div role="tablist" aria-label="Carnet" className={`mb-5 inline-flex rounded-xl border p-1 text-sm font-semibold ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`}>
+                            {[['journal', 'Journal'], ['watchlist', 'À voir'], ['lists', 'Listes']].map(([view, label]) => <button
                                 key={view}
                                 type="button"
                                 role="tab"
@@ -1738,11 +1867,19 @@ export default function BackstagePrototype() {
                             onOpenFilm={openTMDBPreview}
                             onChanged={loadRealMedias}
                             showToast={showToast}
-                        /> : <ListsView
+                        /> : activeView === 'lists' ? <ListsView
                             isDarkMode={isDarkMode}
                             showToast={showToast}
                             onRequestOnServer={requestListFilmOnServer}
                             onJournalChanged={loadRealMedias}
+                        /> : <MyWatchlistView
+                            medias={movies}
+                            libraryStates={libraryStates}
+                            libraryStatesLoaded={libraryStatesLoaded}
+                            isDarkMode={isDarkMode}
+                            onOpenMedia={openDashboardMedia}
+                            onRemove={(media) => toggleWatchlist(media.id)}
+                            onBrowse={() => { setActiveView('library'); changeCollection('Films'); }}
                         />}
                     </> : activeView === 'dashboard' ? <DashboardHome
                         data={dashboardData}
@@ -1763,6 +1900,8 @@ export default function BackstagePrototype() {
                         maxQueuedRentals={maxQueuedRentals}
                         onCancelRental={cancelQueuedRental}
                         medias={movies}
+                        libraryStates={libraryStates}
+                        libraryStatesLoaded={libraryStatesLoaded}
                         onKeepRental={keepRental}
                         onRentFilm={() => { setActiveView('library'); changeCollection('Films'); setShowAddDialog(true); }}
                         onOpenLibrary={() => setActiveView('library')}
@@ -1851,7 +1990,7 @@ export default function BackstagePrototype() {
                                     return (
                                         <button type="button" key={movie.id} onClick={() => openMovie(movie)} className="group w-28 shrink-0 text-left">
                                             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-slate-900">
-                                                <PosterImage src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                                                <MediaPoster src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
                                                 <span className={`absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[8.5px] font-mono font-bold text-white shadow backdrop-blur-md ${BADGE_TONE_CLASSES[badge.tone]}`}>{badge.label}</span>
                                             </div>
                                             <p className={`mt-1.5 truncate text-xs font-semibold group-hover:text-[#635bff] ${isDarkMode ? 'text-white' : 'text-[#0a2540]'}`}>{movie.title}</p>
@@ -1879,7 +2018,7 @@ export default function BackstagePrototype() {
                                     className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#635bff]"
                                 >
                                     <div className="relative aspect-[2/3] overflow-hidden bg-slate-950">
-                                        <PosterImage src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                                        <MediaPoster src={movie.poster} title={movie.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
                                         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/20" />
                                         <div className="absolute left-2 top-2 flex max-w-[calc(100%-3.5rem)] flex-wrap gap-1.5">
                                             {(() => {
@@ -2016,17 +2155,11 @@ export default function BackstagePrototype() {
                             ) : (
                                 /* Clean Horizontal Fallback Header when no horizontal backdrop exists */
                                 <div className="relative w-full h-full bg-gradient-to-br from-[#1a1c29] via-[#0d101d] to-[#04060c] flex items-center px-6 gap-5 overflow-hidden">
-                                    <PosterImage src={selectedMovie.poster} title={selectedMovie.title} className="pointer-events-none absolute right-[-10%] top-[-20%] h-[140%] w-[70%] object-cover opacity-20 blur-2xl" />
+                                    <MediaPoster src={selectedMovie.poster} title={selectedMovie.title} className="pointer-events-none absolute right-[-10%] top-[-20%] h-[140%] w-[70%] object-cover opacity-20 blur-2xl" />
                                     <div className="relative z-10 w-20 h-28 rounded-lg overflow-hidden border border-white/20 shadow-2xl shrink-0">
-                                        <PosterImage src={selectedMovie.poster} title={selectedMovie.title} className="h-full w-full object-cover" />
+                                        <MediaPoster src={selectedMovie.poster} title={selectedMovie.title} className="h-full w-full object-cover" />
                                     </div>
-                                    <div className="relative z-10 text-white flex-1 min-w-0">
-                                        <span className="text-xs font-mono uppercase bg-[#635bff] text-white px-2 py-0.5 rounded font-bold shadow">
-                                            FICHE CINÉMA
-                                        </span>
-                                        <h3 className="text-xl font-serif font-bold mt-1 truncate drop-shadow">{selectedMovie.title}</h3>
-                                        <p className="text-xs text-white/70 font-mono mt-0.5 truncate">{selectedMovie.director} • {selectedMovie.year}</p>
-                                    </div>
+
                                 </div>
                             )}
 
@@ -2052,7 +2185,7 @@ export default function BackstagePrototype() {
                                     </div>
                                     <h2 className="text-3xl font-serif font-bold leading-tight tracking-tight text-white drop-shadow-md">{selectedMovie.title}</h2>
                                     <p className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-white/80">
-                                        <span>R\u00e9alis\u00e9 par</span>
+                                        <span>Réalisé par</span>
                                         {movies.some((movie) => sameShelf(movie, selectedMovie) && movie.id !== selectedMovie.id && isLibraryMedia(movie, libraryStates) && movie.director === selectedMovie.director)
                                             ? <button type="button" onClick={() => exploreLibrary(collectionOf(selectedMovie), 'director', selectedMovie.director)} className="underline decoration-white/40 underline-offset-2 hover:decoration-white">{selectedMovie.director}</button>
                                             : <span>{selectedMovie.director}</span>}
@@ -2072,6 +2205,18 @@ export default function BackstagePrototype() {
                         {/* Dark Mode / Light Mode Metadata Content */}
                         <div className={`p-6 space-y-5 flex-1 transition-colors duration-300 ${isDarkMode ? 'bg-[#000000]' : 'bg-[#f6f9fc]'
                             }`}>
+                            {/* Synopsis */}
+                            <div className={`p-4 rounded-xl border shadow-sm transition-colors duration-300 ${isDarkMode ? 'bg-[#0a0a0a] border-white/10' : 'bg-white border-[#e3e8ee]'
+                                }`}>
+                                <h3 className={`text-xs font-mono uppercase tracking-wider mb-2 font-bold ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
+                                    }`}>
+                                    SYNOPSIS
+                                </h3>
+                                <p className={`text-xs leading-relaxed ${isDarkMode ? 'text-white/80' : 'text-[#0a2540]'}`}>
+                                    {selectedMovie.synopsis || 'Aucun synopsis disponible.'}
+                                </p>
+                            </div>
+
                             {/* Statut & Support Direct Selectors Box */}
                             <div className={`p-4 rounded-xl border shadow-sm space-y-3.5 transition-colors duration-300 ${isDarkMode ? 'bg-[#0a0a0a] border-white/10' : 'bg-white border-[#e3e8ee]'
                                 }`}>
@@ -2282,18 +2427,6 @@ export default function BackstagePrototype() {
                             </div>
 
 
-
-                            {/* Synopsis */}
-                            <div className={`p-4 rounded-xl border shadow-sm transition-colors duration-300 ${isDarkMode ? 'bg-[#0a0a0a] border-white/10' : 'bg-white border-[#e3e8ee]'
-                                }`}>
-                                <h3 className={`text-xs font-mono uppercase tracking-wider mb-2 font-bold ${isDarkMode ? 'text-white/50' : 'text-[#425466]'
-                                    }`}>
-                                    SYNOPSIS
-                                </h3>
-                                <p className={`text-xs leading-relaxed ${isDarkMode ? 'text-white/80' : 'text-[#0a2540]'}`}>
-                                    {selectedMovie.synopsis}
-                                </p>
-                            </div>
 
                             {/* Cast & Genres Grid */}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2688,3 +2821,4 @@ export default function BackstagePrototype() {
         </div>
     );
 }
+

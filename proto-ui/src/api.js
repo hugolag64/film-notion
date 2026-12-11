@@ -243,6 +243,12 @@ export async function fetchTMDBMovieDetails(tmdbId) {
     return response.json();
 }
 
+export async function fetchTMDBTVDetails(tmdbId) {
+    const response = await apiFetch(`${API_BASE_URL}/tmdb/series/${encodeURIComponent(tmdbId)}`);
+    if (!response.ok) throw new Error(`Failed to fetch TMDB series details: ${response.statusText}`);
+    return response.json();
+}
+
 /**
  * Update media fields (rating, review/userNotes, watched_in_cinema, watched_date, etc.).
  */

@@ -67,6 +67,7 @@ class Notification(BaseModel):
     kind: str
     message: str
     dedupe_key: Optional[str] = None
+    media_id: Optional[str] = None
     read_at: Optional[datetime] = None
     created_at: datetime
 

@@ -201,6 +201,7 @@ class MediaStore:
                     kind TEXT NOT NULL,
                     message TEXT NOT NULL,
                     dedupe_key TEXT,
+                    media_id TEXT,
                     read_at TEXT,
                     created_at TEXT NOT NULL
                 )
@@ -225,6 +226,8 @@ class MediaStore:
             notification_columns = {row[1] for row in conn.execute("PRAGMA table_info(notifications)").fetchall()}
             if "dedupe_key" not in notification_columns:
                 conn.execute("ALTER TABLE notifications ADD COLUMN dedupe_key TEXT")
+            if "media_id" not in notification_columns:
+                conn.execute("ALTER TABLE notifications ADD COLUMN media_id TEXT")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe "
                 "ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL"

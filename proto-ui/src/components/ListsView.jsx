@@ -91,12 +91,15 @@ function CalendarPanel({ isDarkMode, showToast }) {
 export default function ListsView({ isDarkMode, showToast, onRequestOnServer, onJournalChanged }) {
     const [lists, setLists] = useState(null);
     const [openId, setOpenId] = useState(null);
+    const openListIdRef = useRef(openId);
+    const detailRequestId = useRef(0);
     const [detail, setDetail] = useState(null);
     const [newName, setNewName] = useState('');
     const [error, setError] = useState(null);
     const [seerrOffer, setSeerrOffer] = useState(null);
     const [seenMovie, setSeenMovie] = useState(null);
     const [showCalendar, setShowCalendar] = useState(false);
+    openListIdRef.current = openId;
 
     const loadLists = useCallback(async () => {
         try {
@@ -108,10 +111,15 @@ export default function ListsView({ isDarkMode, showToast, onRequestOnServer, on
     }, []);
 
     const loadDetail = useCallback(async (listId) => {
+        const requestId = ++detailRequestId.current;
         try {
-            setDetail(await fetchFilmList(listId));
-            setError(null);
+            const nextDetail = await fetchFilmList(listId);
+            if (requestId === detailRequestId.current && openListIdRef.current === listId) {
+                setDetail(nextDetail);
+                setError(null);
+            }
         } catch (loadError) {
+            if (requestId !== detailRequestId.current || openListIdRef.current !== listId) return;
             if (loadError.status === 404) {
                 showToast('Cette liste a été supprimée.', 'info');
                 setOpenId(null);
@@ -126,6 +134,7 @@ export default function ListsView({ isDarkMode, showToast, onRequestOnServer, on
     useEffect(() => {
         setDetail(null);
         if (openId) loadDetail(openId);
+        else detailRequestId.current += 1;
     }, [openId, loadDetail]);
 
     const run = async (action) => {

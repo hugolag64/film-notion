@@ -1,4 +1,19 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+    color-scheme: light;
+    --backstage-accent-ink: #584fe0;
+}
+
+.dark {
+    color-scheme: dark;
+    --backstage-accent-ink: #aaa2ff;
+}
+
+html:not(.dark) [class~="text-[#635bff]"] {
+    color: var(--backstage-accent-ink) !important;
+}
 
 @keyframes slideLeftSmooth {
     from {
@@ -147,6 +162,15 @@ textarea,
 }
 
 @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
     .chat-panel,
     .chat-pop,
     .series-progress-fill,
@@ -163,7 +187,7 @@ textarea,
 
 /* Keyboard / TV-remote focus: thick and visible on every control (UX-27). */
 :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
-    outline: 3px solid #635bff !important;
+    outline: 3px solid var(--backstage-accent-ink) !important;
     outline-offset: 2px !important;
 }
 

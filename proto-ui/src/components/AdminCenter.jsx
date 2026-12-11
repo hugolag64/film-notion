@@ -128,6 +128,10 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
     const [backupStatus, setBackupStatus] = useState(null);
     const [cleanupPreview, setCleanupPreview] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [loadedSections, setLoadedSections] = useState({});
+    const sectionLoadRequest = useRef(0);
+    const loadedSectionsRef = useRef(loadedSections);
+    loadedSectionsRef.current = loadedSections;
     const [refreshing, setRefreshing] = useState(false);
     const [backupLoading, setBackupLoading] = useState(false);
     const [backupVerifying, setBackupVerifying] = useState(false);
@@ -135,57 +139,91 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
 
-    const load = useCallback(async () => {
+    const load = useCallback(async (targetSection = section, force = false) => {
+        if (!force && loadedSections[targetSection]) return;
+        const requestId = ++sectionLoadRequest.current;
+        setError('');
+        if (loadedSections[targetSection]) setRefreshing(true);
+        else setLoading(true);
         try {
-            setError('');
-            // The storage review reads Radarr's whole library: let it fill in
-            // on its own instead of holding back the rest of the page.
-            fetchStorageOverview()
-                .catch(() => ({candidates: [], history: []}))
-                .then((nextStorageOverview) => {
-                    setStorageCandidates(nextStorageOverview.candidates || []);
-                    setStorageCleanupHistory(nextStorageOverview.history || []);
-                });
-            const [nextDashboard, nextActivity, nextKeepRequests, nextAdminRentals, nextUsers, nextStorage, nextServices, nextBackup] = await Promise.all([
-                fetchAdminDashboard(),
-                fetchMediaServerActivity(),
-                fetchKeepRequests(),
-                fetchAdminRentals(),
-                fetchUsers(),
-                fetchStorageStatus(),
-                fetchMediaServerStatus(),
-                fetchBackupStatus().catch(() => null),
-            ]);
-            setDashboard(nextDashboard);
-            setActivity(nextActivity);
-            setKeepRequests(nextKeepRequests);
-            setAdminRentals(nextAdminRentals);
-            setUsers(nextUsers);
-            setStorage(nextStorage);
-            setServices(nextServices);
-            setBackupStatus(nextBackup);
+            if (targetSection === 'overview') {
+                const nextDashboard = await fetchAdminDashboard();
+                if (requestId !== sectionLoadRequest.current) return;
+                setDashboard(nextDashboard);
+            } else if (targetSection === 'activity') {
+                const nextActivity = await fetchMediaServerActivity();
+                if (requestId !== sectionLoadRequest.current) return;
+                setActivity(nextActivity);
+            } else if (targetSection === 'requests') {
+                const nextKeepRequests = await fetchKeepRequests();
+                if (requestId !== sectionLoadRequest.current) return;
+                setKeepRequests(nextKeepRequests);
+            } else if (targetSection === 'users') {
+                const nextUsers = await fetchUsers();
+                if (requestId !== sectionLoadRequest.current) return;
+                setUsers(nextUsers);
+            } else if (targetSection === 'storage') {
+                const [nextDashboard, nextRentals, nextStorage, nextOverview] = await Promise.all([
+                    fetchAdminDashboard(),
+                    fetchAdminRentals(),
+                    fetchStorageStatus(),
+                    fetchStorageOverview().catch(() => ({candidates: [], history: []})),
+                ]);
+                if (requestId !== sectionLoadRequest.current) return;
+                setDashboard(nextDashboard);
+                setAdminRentals(nextRentals);
+                setStorage(nextStorage);
+                setStorageCandidates(nextOverview.candidates || []);
+                setStorageCleanupHistory(nextOverview.history || []);
+            } else if (targetSection === 'services') {
+                const nextServices = await fetchMediaServerStatus();
+                if (requestId !== sectionLoadRequest.current) return;
+                setServices(nextServices);
+            } else if (targetSection === 'settings') {
+                const nextBackup = await fetchBackupStatus().catch(() => null);
+                if (requestId !== sectionLoadRequest.current) return;
+                setBackupStatus(nextBackup);
+            }
+            setLoadedSections((current) => ({...current, [targetSection]: true}));
         } catch (requestError) {
-            setError(requestError.message || 'Impossible de charger le centre d’administration.');
+            if (requestId === sectionLoadRequest.current) {
+                setError(requestError.message || 'Impossible de charger cette section.');
+            }
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (requestId === sectionLoadRequest.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
-    }, []);
+    }, [section, loadedSections]);
+
+    const loadRef = useRef(load);
+    loadRef.current = load;
 
     useEffect(() => {
-        load();
-    }, [load]);
+        sectionLoadRequest.current += 1;
+        if (loadedSectionsRef.current[section]) {
+            setLoading(false);
+            setRefreshing(false);
+            return;
+        }
+        loadRef.current(section);
+        // The latest loader and cached sections are read from refs. A tab change owns this effect.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [section]);
 
-    const refresh = () => {
-        setRefreshing(true);
-        load();
+    const refresh = () => load(section, true);
+
+    const refreshAfterLibraryChange = async () => {
+        setLoadedSections((current) => ({...current, overview: false, activity: false, requests: false, storage: false}));
+        await load(section, true);
     };
 
     const syncAndRefresh = async () => {
         try {
             setRefreshing(true);
             await syncMediaServer();
-            await load();
+            await refreshAfterLibraryChange();
             await onMediaChanged?.();
         } catch (requestError) {
             setError(requestError.message || 'Synchronisation impossible.');
@@ -197,7 +235,7 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
         try {
             setRefreshing(true);
             await importMediaServerLibrary();
-            await load();
+            await refreshAfterLibraryChange();
             await onMediaChanged?.();
         } catch (requestError) {
             setError(requestError.message || 'Import impossible.');
@@ -210,7 +248,8 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
             setError('');
             await action(rentalId);
             setNotice(noticeText);
-            await load();
+            setLoadedSections((current) => ({...current, overview: false, requests: false, storage: false}));
+            await load(section, true);
         } catch (requestError) {
             setError(requestError.message);
         }
@@ -229,7 +268,8 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
                     : result.warning
                         ? `Accès révoqué. Retrait du film impossible : ${result.warning}`
                         : `Accès de ${item.requester_name} révoqué. Le film n'était pas présent sur le disque.`);
-            await load();
+            setLoadedSections((current) => ({...current, overview: false, storage: false}));
+            await load('storage', true);
             if (result.removed_from_library) await onMediaChanged?.();
         } catch (requestError) {
             setError(requestError.message);
@@ -256,6 +296,7 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
             setError('');
             await verifyBackup();
             setNotice('La dernière sauvegarde est lisible et intègre.');
+            setBackupStatus(await fetchBackupStatus());
         } catch (requestError) {
             setError(requestError.message);
         } finally {
@@ -322,9 +363,9 @@ export default function AdminCenter({isDarkMode, onClose, onMediaChanged}) {
 
                                 {section === 'requests' && <div className="space-y-3"><h3 className="text-lg font-semibold">Demandes de conservation</h3>{keepRequests.length === 0 && <p className={`rounded-lg border p-3 text-sm ${muted}`}>Aucune demande en attente.</p>}{keepRequests.map((item) => <div key={item.rental.id} className={`rounded-xl border p-4 ${card}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold">{item.media_title}</p><p className={`mt-1 text-xs ${muted}`}>{item.requester_name} · expire le {formatDate(item.rental.expires_at)}</p></div><div className="flex flex-wrap gap-2"><button type="button" className="rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white" onClick={() => handleRetentionAction(item.rental.id, acceptKeepRequest, 'Film conservé définitivement.')}>Conserver</button><button type="button" className="rounded border border-rose-500 px-2 py-1 text-xs text-rose-500" onClick={() => handleRetentionAction(item.rental.id, refuseKeepRequest, 'Demande refusée.')}>Refuser</button><button type="button" className="rounded border border-[#635bff] px-2 py-1 text-xs text-[#635bff]" onClick={() => handleRetentionAction(item.rental.id, extendRental, 'Location prolongée de 7 jours.')}>Prolonger</button></div></div></div>)}</div>}
 
-                                {section === 'users' && <UserManagement isDarkMode={isDarkMode} currentUser={user} onError={setError} onNotice={setNotice} onChanged={load} />}
+                                {section === 'users' && <UserManagement isDarkMode={isDarkMode} currentUser={user} onError={setError} onNotice={setNotice} onChanged={() => load('users', true)} />}
 
-                                {section === 'storage' && <div className="space-y-4"><h3 className="text-lg font-semibold">Stockage et quotas</h3><div className={`rounded-xl border p-4 ${card}`}>{storage ? <><p className="text-sm">Espace temporaire : {storage.temporary_gb} Go / {storage.temporary_max_gb} Go</p><p className={`mt-1 text-sm ${muted}`}>Espace libre : {storage.min_free_gb ?? '—'} Go · seuil : {storage.min_free_threshold_gb ?? '—'} Go</p></> : <p className={muted}>État du stockage indisponible.</p>}</div><section className={`rounded-xl border p-4 ${card}`}><div><h3 className="text-lg font-semibold">Locations en cours</h3><p className={`mt-1 text-sm ${muted}`}>Gère ici les locations temporaires : tu peux conserver un film dans la bibliothèque ou révoquer un accès avant son échéance.</p></div>{adminRentals.length === 0 ? <p className={`mt-3 rounded-lg border p-3 text-sm ${muted}`}>Aucune location en cours.</p> : <div className="mt-3 space-y-2">{adminRentals.map((item) => { const active = item.rental.status !== 'kept'; const mayKeep = ['available', 'keep_requested'].includes(item.rental.status); return <div key={item.rental.id} className="rounded-lg border p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold">{item.media_title}</p><p className={`mt-1 text-xs ${muted}`}>{item.requester_name} · {item.rental.status === 'kept' ? 'Conservé définitivement' : item.rental.expires_at ? `Expire le ${formatDate(item.rental.expires_at)}` : item.rental.status === 'requested' || item.rental.status === 'downloading' ? 'En attente de disponibilité' : 'Location active'}</p></div>{active && <div className="flex flex-wrap gap-2"><button type="button" className="rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-40" disabled={!mayKeep} title={!mayKeep ? 'Disponible uniquement lorsque le film est prêt' : ''} onClick={() => handleRetentionAction(item.rental.id, acceptKeepRequest, `« ${item.media_title} » restera définitivement dans la bibliothèque.`)}>Conserver définitivement</button><button type="button" className="rounded border border-rose-500 px-2 py-1 text-xs text-rose-500" onClick={() => handleRevokeRental(item)}>Révoquer avant l’échéance</button></div>}</div></div>; })}</div>}</section>{(dashboard?.quotas || []).map((quota) => <div key={quota.user_id} className={`rounded-xl border p-4 ${card}`}><p className="font-semibold">{quota.display_name}</p><p className={`mt-1 text-xs ${muted}`}>{quota.active_rentals}/{quota.max_active_rentals} locations · {quota.queued_rentals || 0} en attente · {quota.temporary_bytes} octets temporaires</p></div>)}<StorageCleanup candidates={storageCandidates} history={storageCleanupHistory} card={card} muted={muted} onChanged={load} onMediaChanged={onMediaChanged} onError={setError} onNotice={setNotice} /></div>}
+                                {section === 'storage' && <div className="space-y-4"><h3 className="text-lg font-semibold">Stockage et quotas</h3><div className={`rounded-xl border p-4 ${card}`}>{storage ? <><p className="text-sm">Espace temporaire : {storage.temporary_gb} Go / {storage.temporary_max_gb} Go</p><p className={`mt-1 text-sm ${muted}`}>Espace libre : {storage.min_free_gb ?? '—'} Go · seuil : {storage.min_free_threshold_gb ?? '—'} Go</p></> : <p className={muted}>État du stockage indisponible.</p>}</div><section className={`rounded-xl border p-4 ${card}`}><div><h3 className="text-lg font-semibold">Locations en cours</h3><p className={`mt-1 text-sm ${muted}`}>Gère ici les locations temporaires : tu peux conserver un film dans la bibliothèque ou révoquer un accès avant son échéance.</p></div>{adminRentals.length === 0 ? <p className={`mt-3 rounded-lg border p-3 text-sm ${muted}`}>Aucune location en cours.</p> : <div className="mt-3 space-y-2">{adminRentals.map((item) => { const active = item.rental.status !== 'kept'; const mayKeep = ['available', 'keep_requested'].includes(item.rental.status); return <div key={item.rental.id} className="rounded-lg border p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold">{item.media_title}</p><p className={`mt-1 text-xs ${muted}`}>{item.requester_name} · {item.rental.status === 'kept' ? 'Conservé définitivement' : item.rental.expires_at ? `Expire le ${formatDate(item.rental.expires_at)}` : item.rental.status === 'requested' || item.rental.status === 'downloading' ? 'En attente de disponibilité' : 'Location active'}</p></div>{active && <div className="flex flex-wrap gap-2"><button type="button" className="rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-40" disabled={!mayKeep} title={!mayKeep ? 'Disponible uniquement lorsque le film est prêt' : ''} onClick={() => handleRetentionAction(item.rental.id, acceptKeepRequest, `« ${item.media_title} » restera définitivement dans la bibliothèque.`)}>Conserver définitivement</button><button type="button" className="rounded border border-rose-500 px-2 py-1 text-xs text-rose-500" onClick={() => handleRevokeRental(item)}>Révoquer avant l’échéance</button></div>}</div></div>; })}</div>}</section>{(dashboard?.quotas || []).map((quota) => <div key={quota.user_id} className={`rounded-xl border p-4 ${card}`}><p className="font-semibold">{quota.display_name}</p><p className={`mt-1 text-xs ${muted}`}>{quota.active_rentals}/{quota.max_active_rentals} locations · {quota.queued_rentals || 0} en attente · {quota.temporary_bytes} octets temporaires</p></div>)}<StorageCleanup candidates={storageCandidates} history={storageCleanupHistory} card={card} muted={muted} onChanged={() => load('storage', true)} onMediaChanged={onMediaChanged} onError={setError} onNotice={setNotice} /></div>}
 
                                 {section === 'services' && <div className="grid gap-3 sm:grid-cols-2">{Object.entries(services || {}).map(([name, status]) => <div key={name} className={`rounded-xl border p-4 ${card}`}><p className="font-semibold capitalize">{name}</p><p className={`mt-2 text-sm ${status.configured ? 'text-emerald-500' : muted}`}>{status.configured ? 'Configuré' : 'Non configuré'}</p></div>)}</div>}
 

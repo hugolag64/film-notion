@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import FilmDetailView from './FilmDetailView';
 import Icon from './Icon';
+import MediaPoster from './MediaPoster';
 import { isActiveRental, rentalStatusLabel } from '../rentals';
 import {
     episodeCode, formatAirDate, formatDuration, groupEpisodesBySeason, primaryEpisodeLabel,
@@ -8,13 +9,6 @@ import {
 } from '../series';
 
 const ACCENT = '#635bff';
-
-function SeriesPoster({src, title, className = ''}) {
-    const [failed, setFailed] = useState(false);
-    useEffect(() => setFailed(false), [src]);
-    if (failed || !src) return <div role="img" aria-label={`Affiche indisponible pour ${title}`} className={`flex items-center justify-center bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 text-white/70 ${className}`}><Icon name="film" className="h-7 w-7 opacity-60" /></div>;
-    return <img src={src} alt="" onError={() => setFailed(true)} className={className} />;
-}
 
 /**
  * Series fiche, streaming-app style: hero + one main action, progress stats,
@@ -168,8 +162,8 @@ export default function SeriesDetailView({
                     <img src={series.backdrop} alt="" onError={() => setBackdropFailed(true)} className="h-full w-full object-cover" />
                 ) : (
                     <div className="relative h-full w-full overflow-hidden bg-gradient-to-br from-[#1a1c29] via-[#0d101d] to-[#04060c]">
-                        <SeriesPoster src={series.poster} title={series.title} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl" />
-                        <SeriesPoster src={series.poster} title={series.title} className="absolute right-6 top-6 hidden h-[62%] aspect-[2/3] rounded-lg border border-white/20 object-cover shadow-2xl sm:block md:right-10" />
+                        <MediaPoster src={series.poster} title={series.title} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl" />
+                        <MediaPoster src={series.poster} title={series.title} className="absolute right-6 top-6 hidden h-[62%] aspect-[2/3] rounded-lg border border-white/20 object-cover shadow-2xl sm:block md:right-10" />
                     </div>
                 )}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />
@@ -188,7 +182,7 @@ export default function SeriesDetailView({
                         <div ref={downloadRef} className="relative">
                             {primary.disabled
                                 ? <span role="status" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-black/55 px-4 text-sm font-semibold text-white/90 backdrop-blur">{primary.label}</span>
-                                : <button type="button" onClick={primary.onClick} disabled={Boolean(sending)} aria-haspopup={primary.icon === 'download' ? 'menu' : undefined} aria-expanded={primary.icon === 'download' ? downloadOpen : undefined} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-black shadow-lg transition hover:bg-white/90 disabled:cursor-not-allowed disabled:bg-white/60">
+                                : <button type="button" onClick={primary.onClick} disabled={Boolean(sending)} aria-haspopup={primary.icon === 'download' ? 'menu' : undefined} aria-expanded={primary.icon === 'download' ? downloadOpen : undefined} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-5 text-sm font-semibold text-white shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60 ${mediaAction.canPlay ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-[#635bff] hover:bg-[#5048e5]'}`}>
                                     {primary.icon && <Icon name={primary.icon} filled={primary.icon === 'play'} className="h-4 w-4" />}{primary.label}{primary.icon === 'download' && <span aria-hidden="true" className="text-xs opacity-60">▾</span>}
                                 </button>}
                             {downloadOpen && <div role="menu" className={`absolute bottom-12 left-0 z-20 w-72 overflow-hidden rounded-xl border py-1 text-sm shadow-2xl ${isDarkMode ? 'border-white/10 bg-[#141414] text-white' : 'border-[#e3e8ee] bg-white text-[#0a2540]'}`}>

@@ -3,7 +3,7 @@ import { changePassword, fetchDevices, fetchNotifications, markNotificationRead,
 import { useAuth } from './auth-context';
 import useLayer from './useLayer';
 
-export default function AccountPanel({isDarkMode, onClose}) {
+export default function AccountPanel({isDarkMode, onClose, themeMode = 'system', onThemeModeChange}) {
     const layerRef = useLayer(true, onClose);
     const {user, setUser, logout} = useAuth();
     const [devices, setDevices] = useState([]);
@@ -88,6 +88,16 @@ export default function AccountPanel({isDarkMode, onClose}) {
         }
     };
 
+    const handleNotificationClick = async (notification) => {
+        if (notification.read_at) return;
+        try {
+            await markNotificationRead(notification.id);
+            await refresh();
+        } catch (requestError) {
+            setError(requestError.message || 'Impossible de marquer la notification comme lue.');
+        }
+    };
+
     const text = isDarkMode ? 'text-white' : 'text-[#0a2540]';
     const muted = isDarkMode ? 'text-white/60' : 'text-[#425466]';
     const panel = isDarkMode ? 'bg-[#111111] border-white/10' : 'bg-white border-[#e3e8ee]';
@@ -114,6 +124,30 @@ export default function AccountPanel({isDarkMode, onClose}) {
                     </div>
                 </div>
 
+                <section className={`mb-8 rounded-xl border p-4 ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`} aria-labelledby="appearance-title">
+                    <h3 id="appearance-title" className="font-semibold">Apparence</h3>
+                    <p className={`mt-1 text-sm ${muted}`}>Choisis comment Backstage affiche ses couleurs.</p>
+                    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Thème de Backstage">
+                        {[
+                            ['system', 'Système'],
+                            ['light', 'Clair'],
+                            ['dark', 'Sombre'],
+                        ].map(([value, label]) => (
+                            <button
+                                key={value}
+                                type="button"
+                                aria-pressed={themeMode === value}
+                                onClick={() => onThemeModeChange?.(value)}
+                                className={'rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ' + (themeMode === value
+                                    ? 'border-[#635bff] bg-[#635bff] text-white'
+                                    : isDarkMode ? 'border-white/15 hover:bg-white/10' : 'border-[#e3e8ee] hover:bg-[#f6f9fc]')}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                </section>
+
                 {error && <p className="mb-4 rounded-lg bg-rose-500/10 p-3 text-sm text-rose-500" role="alert">{error}</p>}
                 {notice && <p className="mb-4 rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-500" role="status">{notice}</p>}
 
@@ -122,9 +156,14 @@ export default function AccountPanel({isDarkMode, onClose}) {
                         <h3 className="mb-3 font-semibold">Mes notifications</h3>
                         <div className="space-y-2">
                             {notifications.map((notification) => (
-                                <button key={notification.id} type="button" onClick={async () => { if (!notification.read_at) { await markNotificationRead(notification.id); await refresh(); } }} className={`block w-full rounded-lg border p-3 text-left text-sm ${notification.read_at ? 'opacity-75' : 'border-[#635bff]'}`}>
+                                <button
+                                    key={notification.id}
+                                    type="button"
+                                    onClick={() => handleNotificationClick(notification)}
+                                    className={notification.read_at ? 'block w-full rounded-lg border p-3 text-left text-sm opacity-75' : 'block w-full rounded-lg border border-[#635bff] p-3 text-left text-sm'}
+                                >
                                     <p>{notification.message}</p>
-                                    <p className={`mt-1 text-xs ${muted}`}>{new Date(notification.created_at).toLocaleString()}</p>
+                                    <p className={'mt-1 text-xs ' + muted}>{new Date(notification.created_at).toLocaleString()}</p>
                                 </button>
                             ))}
                         </div>
@@ -154,15 +193,15 @@ export default function AccountPanel({isDarkMode, onClose}) {
                     </div>
                     <div className="space-y-2">
                         {devices.map((device) => (
-                            <div key={device.id} className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]'}`}>
+                            <div key={device.id} className={'flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ' + (isDarkMode ? 'border-white/10' : 'border-[#e3e8ee]')}>
                                 <div>
                                     <p>{device.user_agent || 'Navigateur inconnu'} {device.current && <span className="text-xs text-[#635bff]">(actuel)</span>}</p>
-                                    <p className={`text-xs ${muted}`}>Dernière activité : {new Date(device.last_seen_at).toLocaleString()}</p>
+                                    <p className="text-xs text-slate-500 dark:text-white/60">Dernière activité : {new Date(device.last_seen_at).toLocaleString()}</p>
                                 </div>
                                 <button type="button" className="text-xs text-rose-500" onClick={async () => { await revokeDevice(device.id); await refresh(); }}>Révoquer</button>
                             </div>
                         ))}
-                        {devices.length === 0 && <p className={`rounded-lg border p-3 text-sm ${muted}`}>Aucun appareil mémorisé.</p>}
+                        {devices.length === 0 && <p className="rounded-lg border p-3 text-sm text-slate-500 dark:text-white/60">Aucun appareil mémorisé.</p>}
                     </div>
                 </div>
 

@@ -87,7 +87,7 @@ async def notify_automatic_events(service, store, auth_store, *, now: datetime |
                 id=str(uuid.uuid4()), backstage_user_id=rental.backstage_user_id,
                 kind="rental_expiring",
                 message=f"La location de la {label} {item['media_title']} expire le {rental.expires_at.astimezone().strftime('%d/%m/%Y')}.",
-                dedupe_key=f"rental_expiring:{rental.id}:{expiry_day}", created_at=now,
+                dedupe_key=f"rental_expiring:{rental.id}:{expiry_day}", media_id=rental.media_id, created_at=now,
             ))
 
     for availability in await store.list_availabilities():
@@ -101,7 +101,7 @@ async def notify_automatic_events(service, store, auth_store, *, now: datetime |
             await store.create_notification(Notification(
                 id=str(uuid.uuid4()), backstage_user_id=rental.backstage_user_id,
                 kind="media_available", message=f"{item['media_title']} est disponible sur Jellyfin.",
-                dedupe_key=f"media_available:{rental.id}:{sync_day}", created_at=now,
+                dedupe_key=f"media_available:{rental.id}:{sync_day}", media_id=rental.media_id, created_at=now,
             ))
 
     storage = await service.storage_status()

@@ -535,6 +535,30 @@ async def get_tmdb_movie_preview(tmdb_id: int):
     return _serialize_tmdb_movie_details(details, tmdb)
 
 
+@router.get("/tmdb/series/{tmdb_id}")
+async def get_tmdb_series_preview(tmdb_id: int):
+    tmdb = TMDBClient()
+    details = await tmdb.get_tv_details(tmdb_id)
+    if not details:
+        raise HTTPException(status_code=404, detail="Serie TMDB introuvable")
+    return {
+        "tmdb_id": details.get("id"),
+        "title": details.get("name") or details.get("original_name") or "Sans titre",
+        "original_title": details.get("original_name") or None,
+        "overview": details.get("overview") or "",
+        "release_date": details.get("first_air_date") or None,
+        "runtime": None,
+        "vote_average": details.get("vote_average"),
+        "vote_count": details.get("vote_count") or 0,
+        "poster_url": tmdb.get_poster_url(details),
+        "backdrop_url": tmdb.get_backdrop_url(details),
+        "director": tmdb.get_director(details),
+        "genres": tmdb.get_genres(details),
+        "cast": tmdb.get_cast(details, limit=8),
+        "media_type": "tv",
+    }
+
+
 @router.get("/tmdb/search/person")
 async def search_tmdb_person_endpoint(query: str):
     if not query or len(query.strip()) < 2:
@@ -2631,7 +2655,7 @@ async def _apply_rental_decision(
 
     await store.create_notification(Notification(
         id=str(uuid.uuid4()), backstage_user_id=rental.backstage_user_id,
-        kind=kind, message=message, created_at=now,
+        kind=kind, message=message, media_id=rental.media_id, created_at=now,
     ))
     return {"rental": _serialize_rental(rental)}
 
@@ -2669,7 +2693,7 @@ async def extend_rental(
         raise HTTPException(status_code=404, detail="Location non trouvée")
     await store.create_notification(Notification(
         id=str(uuid.uuid4()), backstage_user_id=rental.backstage_user_id,
-        kind="retention_extended", message=await _extension_message(store, rental), created_at=now,
+        kind="retention_extended", message=await _extension_message(store, rental), media_id=rental.media_id, created_at=now,
     ))
     return {"rental": _serialize_rental(rental)}
 
@@ -2719,7 +2743,7 @@ async def revoke_rental_access(
     message = f"{title} : l'accès à la location a été révoqué par l'administrateur."
     await store.create_notification(Notification(
         id=str(uuid.uuid4()), backstage_user_id=rental.backstage_user_id,
-        kind="rental_revoked", message=message, created_at=now,
+        kind="rental_revoked", message=message, media_id=rental.media_id, created_at=now,
     ))
     return {
         "rental": _serialize_rental(rental),
